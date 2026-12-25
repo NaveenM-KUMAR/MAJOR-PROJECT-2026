@@ -61,6 +61,7 @@
                                     <div class="d-flex gap-1">
                                         {% if o.owner_status != 'APPROVED' %}
                                             <form action="{{ url_for('admin.handle_owner_action', user_id=o.id) }}" method="POST">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                 <input type="hidden" name="action" value="APPROVE">
                                                 <button type="submit" class="btn btn-sm btn-success rounded-pill px-2">Approve</button>
                                             </form>
@@ -68,6 +69,7 @@
 
                                         {% if o.owner_status != 'REJECTED' %}
                                             <form action="{{ url_for('admin.handle_owner_action', user_id=o.id) }}" method="POST">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                 <input type="hidden" name="action" value="REJECT">
                                                 <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2">Reject</button>
                                             </form>
@@ -75,11 +77,13 @@
 
                                         {% if o.status == 'ACTIVE' %}
                                             <form action="{{ url_for('admin.handle_owner_action', user_id=o.id) }}" method="POST">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                 <input type="hidden" name="action" value="SUSPEND">
                                                 <button type="submit" class="btn btn-sm btn-outline-secondary rounded-pill px-2">Suspend</button>
                                             </form>
                                         {% else %}
                                             <form action="{{ url_for('admin.handle_owner_action', user_id=o.id) }}" method="POST">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                 <input type="hidden" name="action" value="ACTIVATE">
                                                 <button type="submit" class="btn btn-sm btn-outline-success rounded-pill px-2">Activate</button>
                                             </form>

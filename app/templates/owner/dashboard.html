@@ -77,9 +77,11 @@
                                 </div>
                                 <div class="d-flex gap-2">
                                     <form action="{{ url_for('owner.approve_booking', booking_id=b.id) }}" method="POST">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <button type="submit" class="btn btn-sm btn-success rounded-pill px-3">Approve</button>
                                     </form>
                                     <form action="{{ url_for('owner.reject_booking', booking_id=b.id) }}" method="POST">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3">Reject</button>
                                     </form>
                                 </div>

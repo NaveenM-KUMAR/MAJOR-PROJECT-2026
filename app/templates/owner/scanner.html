@@ -120,6 +120,7 @@
                 </div>
 
                 <form method="POST" action="{{ url_for('owner.scanner') }}" id="ownerScannerForm">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3 text-start">
                         <label class="form-label fw-semibold small">Action Type</label>
                         <div class="d-flex gap-3">

@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+
+{% block title %}Overtime Fine Settings — Admin Console{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-lg-5 py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-3 border-bottom gap-2">
+        <div>
+            <span class="badge bg-danger-subtle text-danger border border-danger px-3 py-1 rounded-pill fw-bold mb-1">OVERTIME FINE ENGINE</span>
+            <h2 class="fw-bold mb-0">Overtime Fine Rules &amp; Monitoring</h2>
+            <p class="text-muted small mb-0">Configure global &amp; per-space fine rates, billing intervals, rounding policies, and inspect live fines.</p>
+        </div>
+        <div class="d-flex gap-2">
+            <form method="POST" action="{{ url_for('admin.overtime_settings') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="RUN_SWEEP">
+                <button type="submit" class="btn btn-warning rounded-pill px-3 fw-bold text-dark">
+                    <i class="bi bi-arrow-repeat me-1"></i> Run Expiry &amp; Overtime Sweep Now
+                </button>
+            </form>
+            <a href="{{ url_for('admin.dashboard') }}" class="btn btn-outline-secondary rounded-pill px-3">Back to Dashboard</a>
+        </div>
+    </div>
+
+    <div class="row g-4 mb-4">
+        <!-- Global Default Policy Form -->
+        <div class="col-lg-6">
+            <div class="card border-0 shadow-sm p-4 h-100">
+                <h5 class="fw-bold mb-3"><i class="bi bi-sliders text-primary me-2"></i>Global Default Fine Policy</h5>
+                <form method="POST" action="{{ url_for('admin.overtime_settings') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="SAVE_CONFIG">
+                    <input type="hidden" name="parking_space_id" value="">
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Fine Amount per Interval (₹)</label>
+                            <input type="number" step="0.50" min="0" name="fine_amount_per_interval" class="form-control" value="{{ global_config.fine_amount_per_interval }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Billing Interval (minutes)</label>
+                            <input type="number" min="1" max="1440" name="billing_interval_minutes" class="form-control" value="{{ global_config.billing_interval_minutes }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Rounding Policy</label>
+                            <select name="rounding_policy" class="form-select" required>
+                                {% for pol, label in [
+                                    ('CEIL', 'CEIL — Round up partial intervals'),
+                                    ('FLOOR', 'FLOOR — Complete intervals only'),
+                                    ('NEAREST', 'NEAREST — Round to nearest interval'),
+                                    ('EXACT', 'EXACT — Pro-rated by exact minute')
+                                ] %}
+                                    <option value="{{ pol }}" {% if global_config.rounding_policy == pol %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Grace Period (minutes)</label>
+                            <input type="number" min="0" max="1440" name="grace_period_minutes" class="form-control" value="{{ global_config.grace_period_minutes }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Max Fine Cap (₹, optional)</label>
+                            <input type="number" step="1" min="0" name="max_fine_cap" class="form-control" value="{{ global_config.max_fine_cap if global_config.max_fine_cap is not none else '' }}" placeholder="No cap">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Update Alert Interval (min)</label>
+                            <input type="number" min="1" max="1440" name="notification_interval_minutes" class="form-control" value="{{ global_config.notification_interval_minutes }}" required>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary rounded-pill px-4 fw-bold mt-4">
+                        <i class="bi bi-save me-1"></i> Save Global Policy
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Per-Space Override Form -->
+        <div class="col-lg-6">
+            <div class="card border-0 shadow-sm p-4 h-100">
+                <h5 class="fw-bold mb-3"><i class="bi bi-building-gear text-success me-2"></i>Add / Update Per-Space Override</h5>
+                <form method="POST" action="{{ url_for('admin.overtime_settings') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="SAVE_CONFIG">
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Parking Space</label>
+                        <select name="parking_space_id" class="form-select" required>
+                            <option value="">Select a parking space...</option>
+                            {% for sp in spaces %}
+                                <option value="{{ sp.id }}">{{ sp.title }} ({{ sp.locality }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Fine per Interval (₹)</label>
+                            <input type="number" step="0.50" min="0" name="fine_amount_per_interval" class="form-control" value="{{ global_config.fine_amount_per_interval }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Interval (minutes)</label>
+                            <input type="number" min="1" max="1440" name="billing_interval_minutes" class="form-control" value="{{ global_config.billing_interval_minutes }}" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Rounding</label>
+                            <select name="rounding_policy" class="form-select">
+                                <option value="CEIL">CEIL</option>
+                                <option value="FLOOR">FLOOR</option>
+                                <option value="NEAREST">NEAREST</option>
+                                <option value="EXACT">EXACT</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Grace (min)</label>
+                            <input type="number" min="0" name="grace_period_minutes" class="form-control" value="0">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Cap (₹)</label>
+                            <input type="number" step="1" min="0" name="max_fine_cap" class="form-control" placeholder="Optional">
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-success rounded-pill px-4 fw-bold mt-4">
+                        <i class="bi bi-plus-circle me-1"></i> Save Space Override
+                    </button>
+                </form>
+
+                {% if space_configs %}
+                    <hr class="my-3">
+                    <h6 class="fw-bold small text-muted text-uppercase mb-2">Active Space Overrides</h6>
+                    <div class="d-flex flex-column gap-2">
+                        {% for sc in space_configs %}
+                            <div class="p-2 px-3 bg-light rounded border small d-flex justify-content-between align-items-center">
+                                <span><strong>{{ sc.parking_space.title if sc.parking_space else 'Space #' ~ sc.parking_space_id }}</strong></span>
+                                <span>₹{{ sc.fine_amount_per_interval }}/{{ sc.billing_interval_minutes }}m &bull; {{ sc.rounding_policy }} &bull; Grace {{ sc.grace_period_minutes }}m</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Overtime Fines Table -->
+    <div class="card border-0 shadow-sm overflow-hidden mb-4">
+        <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0"><i class="bi bi-exclamation-octagon text-danger me-2"></i>Overtime Fine Records ({{ fines|length }})</h5>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small">
+                <thead>
+                    <tr>
+                        <th>Booking Ref</th>
+                        <th>Driver</th>
+                        <th>Space</th>
+                        <th>End Time</th>
+                        <th>Actual Exit</th>
+                        <th>Overtime</th>
+                        <th>Fine Amount</th>
+                        <th>Fine Status</th>
+                        <th>Txn Ref</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if fines %}
+                        {% for f in fines %}
+                            <tr>
+                                <td class="font-monospace fw-bold">{{ f.booking.booking_reference if f.booking else f.booking_id }}</td>
+                                <td>{{ f.user.name if f.user else f.user_id }}</td>
+                                <td>{{ f.parking_space.title if f.parking_space else f.parking_space_id }}</td>
+                                <td>{{ f.scheduled_end_at.strftime('%b %d, %H:%M') }}</td>
+                                <td>{{ f.actual_exit_at.strftime('%b %d, %H:%M') if f.actual_exit_at else 'Still Parked' }}</td>
+                                <td class="text-danger fw-bold">{{ f.overtime_minutes|format_duration_mins }}</td>
+                                <td class="fw-bold text-danger">{{ f.fine_amount|currency }}</td>
+                                <td><span class="badge {{ 'bg-success' if f.fine_payment_status == 'PAID' else ('bg-danger' if f.fine_status == 'ACCRUING' else 'bg-warning text-dark') }}">{{ f.fine_status }}</span></td>
+                                <td class="font-monospace">{{ f.fine_transaction_id or '—' }}</td>
+                            </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr><td colspan="9" class="text-center py-4 text-muted">No overtime fines recorded yet.</td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Fine Payment Transaction Ledger -->
+    <div class="card border-0 shadow-sm overflow-hidden">
+        <div class="card-header bg-white py-3 border-bottom">
+            <h5 class="fw-bold mb-0"><i class="bi bi-receipt-cutoff text-success me-2"></i>Recent Fine Payment Transactions</h5>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small">
+                <thead>
+                    <tr>
+                        <th>Transaction Ref</th>
+                        <th>User</th>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>UTR</th>
+                        <th>Status</th>
+                        <th>Timestamp</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if fine_txns %}
+                        {% for t in fine_txns %}
+                            <tr>
+                                <td class="font-monospace fw-bold">{{ t.transaction_reference }}</td>
+                                <td>{{ t.user.name if t.user else t.user_id }}</td>
+                                <td class="fw-bold">{{ t.amount|currency }}</td>
+                                <td>{{ t.payment_method }}</td>
+                                <td class="font-monospace">{{ t.external_utr or '—' }}</td>
+                                <td><span class="badge {{ 'bg-success' if t.status == 'VERIFIED' else ('bg-danger' if t.status == 'FAILED' else 'bg-secondary') }}">{{ t.status }}</span></td>
+                                <td>{{ t.created_at.strftime('%b %d, %Y %H:%M') if t.created_at else '—' }}</td>
+                            </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr><td colspan="7" class="text-center py-4 text-muted">No fine payment transactions yet.</td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

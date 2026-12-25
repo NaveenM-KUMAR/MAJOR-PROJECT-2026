@@ -49,7 +49,7 @@ def predict_parking_availability(parking_space_id, target_date=None, target_time
     active_now_count = Booking.query.filter(
         Booking.parking_space_id == parking_space_id,
         Booking.booking_date == target_date,
-        Booking.status.in_(['APPROVED', 'ACTIVE']),
+        Booking.status.in_(['APPROVED', 'UPCOMING', 'ACTIVE', 'OVERTIME']),
         Booking.start_time <= target_time,
         Booking.end_time >= target_time
     ).count()

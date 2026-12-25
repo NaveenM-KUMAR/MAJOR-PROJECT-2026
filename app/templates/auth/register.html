@@ -15,18 +15,22 @@
                     <p class="text-muted small">Join our community to discover or monetize parking spaces</p>
                 </div>
 
-                <form method="POST" action="{{ url_for('auth.register') }}" enctype="multipart/form-data">
+                <form method="POST" action="{{ url_for('auth.register', switch=1) if is_switch else url_for('auth.register') }}" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    {% if is_switch %}
+                    <input type="hidden" name="switch" value="1">
+                    {% endif %}
                     <div class="mb-3">
                         <label class="form-label fw-semibold small">I want to register as:</label>
                         <div class="d-flex gap-3">
-                            <div class="form-check card p-2 flex-grow-1 border-primary bg-light">
-                                <input class="form-check-input ms-1" type="radio" name="role" id="roleDriver" value="DRIVER" checked onchange="toggleOwnerFields()">
+                            <div id="roleDriverCard" class="form-check card p-2 flex-grow-1 {% if selected_role != 'OWNER' %}border-primary bg-light{% endif %}">
+                                <input class="form-check-input ms-1" type="radio" name="role" id="roleDriver" value="DRIVER" {% if selected_role != 'OWNER' %}checked{% endif %} onchange="toggleOwnerFields()">
                                 <label class="form-check-label fw-bold ms-2 text-dark" for="roleDriver">
                                     <i class="bi bi-car-front text-primary me-1"></i> Driver / User
                                 </label>
                             </div>
-                            <div class="form-check card p-2 flex-grow-1">
-                                <input class="form-check-input ms-1" type="radio" name="role" id="roleOwner" value="OWNER" onchange="toggleOwnerFields()">
+                            <div id="roleOwnerCard" class="form-check card p-2 flex-grow-1 {% if selected_role == 'OWNER' %}border-success bg-light{% endif %}">
+                                <input class="form-check-input ms-1" type="radio" name="role" id="roleOwner" value="OWNER" {% if selected_role == 'OWNER' %}checked{% endif %} onchange="toggleOwnerFields()">
                                 <label class="form-check-label fw-bold ms-2 text-dark" for="roleOwner">
                                     <i class="bi bi-buildings text-success me-1"></i> Space Owner
                                 </label>
@@ -51,7 +55,7 @@
                     </div>
 
                     <!-- Conditional Owner Verification Fields -->
-                    <div id="ownerFields" class="d-none p-3 bg-light rounded-3 border mb-3">
+                    <div id="ownerFields" class="{% if selected_role != 'OWNER' %}d-none{% endif %} p-3 bg-light rounded-3 border mb-3">
                         <h6 class="fw-bold text-success mb-2"><i class="bi bi-shield-check me-1"></i> Owner Verification Details</h6>
                         <p class="text-muted small mb-3">To list private spaces, please provide your property address and proof document for admin verification.</p>
                         
@@ -84,7 +88,7 @@
                 </form>
 
                 <div class="text-center text-muted small">
-                    Already registered? <a href="{{ url_for('auth.login') }}" class="text-primary fw-semibold text-decoration-none">Log in here</a>
+                    Already registered? <a href="{{ url_for('auth.login', switch=1) if is_switch else url_for('auth.login') }}" class="text-primary fw-semibold text-decoration-none">Log in here</a>
                 </div>
             </div>
         </div>
@@ -95,11 +99,18 @@
 function toggleOwnerFields() {
     const isOwner = document.getElementById('roleOwner').checked;
     const ownerFields = document.getElementById('ownerFields');
+    const driverCard = document.getElementById('roleDriverCard');
+    const ownerCard = document.getElementById('roleOwnerCard');
     if (isOwner) {
         ownerFields.classList.remove('d-none');
+        ownerCard.classList.add('border-success', 'bg-light');
+        driverCard.classList.remove('border-primary', 'bg-light');
     } else {
         ownerFields.classList.add('d-none');
+        driverCard.classList.add('border-primary', 'bg-light');
+        ownerCard.classList.remove('border-success', 'bg-light');
     }
 }
+document.addEventListener('DOMContentLoaded', toggleOwnerFields);
 </script>
 {% endblock %}

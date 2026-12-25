@@ -50,6 +50,7 @@
                     </div>
 
                     <form method="POST" action="{{ url_for('driver.space_scan', space_id=space.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="action" value="CHECK_IN">
                         <button type="submit" class="btn btn-success w-100 py-3 rounded-pill fw-bold fs-6 shadow-sm">
                             <i class="bi bi-box-arrow-in-right me-1"></i> Confirm Arrival & Check-In
@@ -57,12 +58,12 @@
                     </form>
                 </div>
 
-            <!-- STATE 2: ACTIVE BOOKING -> READY FOR CHECK-OUT -->
+            <!-- STATE 2: ACTIVE / OVERTIME BOOKING -> READY FOR CHECK-OUT -->
             {% elif mode == 'ACTIVE' %}
-                <div class="card border-primary border-2 shadow-sm p-4 mb-4">
+                <div class="card {{ 'border-danger' if booking.status == 'OVERTIME' else 'border-primary' }} border-2 shadow-sm p-4 mb-4">
                     <div class="text-center mb-3">
-                        <span class="badge bg-primary px-3 py-2 rounded-pill fs-6 mb-2">
-                            <i class="bi bi-clock-history me-1"></i> CURRENTLY PARKED
+                        <span class="badge {{ 'bg-danger' if booking.status == 'OVERTIME' else 'bg-primary' }} px-3 py-2 rounded-pill fs-6 mb-2">
+                            <i class="bi bi-clock-history me-1"></i> {{ 'OVERTIME — EXIT REQUIRED' if booking.status == 'OVERTIME' else 'CURRENTLY PARKED' }}
                         </span>
                         <h5 class="fw-bold text-dark">Ready to Check-Out?</h5>
                         <p class="text-muted small mb-0">Exiting your spot? Tap below to end your session and release the slot.</p>
@@ -81,13 +82,20 @@
                             <span class="text-muted">Check-In Time:</span>
                             <span>{{ booking.check_in_time.strftime('%H:%M, %b %d') if booking.check_in_time else 'Active' }}</span>
                         </div>
-                        <div class="d-flex justify-content-between">
-                            <span class="text-muted">Total Calculated Fee:</span>
+                        <div class="d-flex justify-content-between mb-1">
+                            <span class="text-muted">Original Booking Fee:</span>
                             <span class="text-primary fw-bold fs-6">{{ booking.total_price|currency }}</span>
                         </div>
+                        {% if booking.status == 'OVERTIME' %}
+                        <div class="d-flex justify-content-between text-danger fw-bold pt-2 border-top">
+                            <span>Overtime ({{ booking.overtime_minutes|format_duration_mins }}):</span>
+                            <span>Est. Fine {{ booking.fine_amount|currency }}</span>
+                        </div>
+                        {% endif %}
                     </div>
 
                     <form method="POST" action="{{ url_for('driver.space_scan', space_id=space.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="action" value="CHECK_OUT">
                         <button type="submit" class="btn btn-primary w-100 py-3 rounded-pill fw-bold fs-6 shadow-sm">
                             <i class="bi bi-box-arrow-right me-1"></i> Confirm Departure & Check-Out
@@ -148,23 +156,42 @@
 
                     <div class="p-3 bg-light rounded-3 border mb-4 text-start small">
                         <div class="d-flex justify-content-between mb-1">
-                            <span class="text-muted">Final Fee Paid:</span>
+                            <span class="text-muted">Original Booking Fee:</span>
                             <span class="text-success fw-bold">{{ booking.total_price|currency }}</span>
                         </div>
                         <div class="d-flex justify-content-between mb-1">
                             <span class="text-muted">Exit Timestamp:</span>
-                            <span>{{ booking.check_out_time.strftime('%H:%M:%S, %b %d, %Y') if booking.check_out_time else 'Just now' }}</span>
+                            <span>{{ booking.effective_exit_time.strftime('%H:%M:%S, %b %d, %Y') if booking.effective_exit_time else 'Just now' }}</span>
                         </div>
+                        {% if booking.overtime_minutes and booking.overtime_minutes > 0 %}
+                        <div class="d-flex justify-content-between mb-1">
+                            <span class="text-muted">Overtime Duration:</span>
+                            <strong class="text-danger">{{ booking.overtime_minutes|format_duration_mins }}</strong>
+                        </div>
+                        <div class="d-flex justify-content-between mb-1">
+                            <span class="text-muted">Overtime Fine:</span>
+                            <strong class="{{ 'text-success' if booking.fine_payment_status == 'PAID' else 'text-danger' }}">{{ booking.fine_amount|currency }} ({{ booking.fine_payment_status }})</strong>
+                        </div>
+                        {% endif %}
                         <div class="d-flex justify-content-between">
                             <span class="text-muted">Status:</span>
-                            <span class="badge bg-dark">COMPLETED</span>
+                            <span class="badge {{ booking.status|badge_status }}">{{ booking.status }}</span>
                         </div>
                     </div>
+
+                    {% if booking.can_pay_fine() %}
+                    <div class="d-grid mb-4">
+                        <a href="{{ url_for('driver.pay_fine', booking_id=booking.id) }}" class="btn btn-danger py-3 rounded-pill fw-bold shadow-sm">
+                            <i class="bi bi-credit-card-fill me-1"></i> Pay Overtime Fine Now ({{ booking.fine_amount|currency }})
+                        </a>
+                    </div>
+                    {% endif %}
 
                     <!-- Instant Review Form -->
                     <div class="p-3 bg-white rounded-3 border mb-4 text-start">
                         <h6 class="fw-bold mb-2"><i class="bi bi-star-fill text-warning me-1"></i> Rate This Parking Spot</h6>
                         <form method="POST" action="{{ url_for('driver.submit_review', booking_id=booking.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <div class="mb-2">
                                 <label class="small text-muted mb-1">Rating</label>
                                 <select name="rating" class="form-select form-select-sm" required>

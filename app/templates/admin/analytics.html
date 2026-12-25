@@ -87,10 +87,13 @@
 <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    const labels = ['Completed', 'Active', 'Pending', 'Approved', 'Cancelled'];
+    const labels = ['Completed', 'Active', 'Overtime', 'Fine Pending', 'Fine Paid', 'Pending', 'Approved', 'Cancelled'];
     const data = [
         {{ stats.status_distribution.Completed }},
         {{ stats.status_distribution.Active }},
+        {{ stats.status_distribution.Overtime }},
+        {{ stats.status_distribution['Fine Pending'] }},
+        {{ stats.status_distribution['Fine Paid'] }},
         {{ stats.status_distribution.Pending }},
         {{ stats.status_distribution.Approved }},
         {{ stats.status_distribution.Cancelled }}

@@ -147,7 +147,7 @@
                         <a href="{{ url_for('driver.book', space_id=space.id) }}" class="btn btn-primary btn-lg rounded-pill fw-bold py-2 shadow-sm">
                             <i class="bi bi-calendar2-check me-2"></i> Reserve This Space
                         </a>
-                        <button type="button" onclick="startTurnByTurnNavigation({{ space.latitude }}, {{ space.longitude }}, '{{ space.title|replace("'", "\\'") }}')" class="btn btn-outline-success rounded-pill py-2 fw-bold">
+                        <button type="button" onclick='startTurnByTurnNavigation({{ space.latitude|float }}, {{ space.longitude|float }}, {{ space.title|tojson }}, {{ space.id }})' class="btn btn-outline-success rounded-pill py-2 fw-bold">
                             <i class="bi bi-cursor-fill me-2"></i> Start Turn-by-Turn GPS Tracking
                         </button>
                         <a href="https://www.google.com/maps/dir/?api=1&destination={{ space.latitude }},{{ space.longitude }}" target="_blank" rel="noopener" class="btn btn-outline-secondary rounded-pill py-2 fw-semibold">
@@ -170,7 +170,7 @@
 <script src="{{ url_for('static', filename='js/maps.js') }}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    initDetailsMap('detailsMap', {{ space.latitude }}, {{ space.longitude }}, {{ space.title|tojson }}, {{ space.address|tojson }});
+    initDetailsMap('detailsMap', {{ space.latitude|float }}, {{ space.longitude|float }}, {{ space.title|tojson }}, {{ space.address|tojson }}, {{ space.id }});
 });
 </script>
 {% endblock %}

@@ -1,6 +1,11 @@
+import os
 import pytest
 from datetime import datetime, time, date, timedelta
 from decimal import Decimal
+
+# Prevent pytest runs from writing simulation preview HTML files into instance/sent_emails
+os.environ['CPS_DISABLE_EMAIL_FILES'] = '1'
+
 from app import create_app, db
 from app.models.user import User
 from app.models.parking import ParkingSpace

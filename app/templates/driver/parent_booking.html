@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+
+{% block title %}Multi-Day Booking Details — {{ parent.parent_reference }}{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-4 pb-3 border-bottom">
+        <div>
+            <div class="badge bg-primary-subtle text-primary border border-primary px-3 py-1 rounded-pill fw-bold mb-1">
+                MULTI-DAY PARENT BOOKING &bull; {{ parent.selected_dates_count }} DAYS
+            </div>
+            <h3 class="fw-bold mb-0">{{ parent.parking_space.title }}</h3>
+            <p class="text-muted small mb-0">
+                Parent Ref: <span class="font-monospace fw-bold">{{ parent.parent_reference }}</span>
+                &bull; Reserved Slot #{{ parent.reserved_slot_number or 1 }}
+                &bull; Vehicle: {{ parent.vehicle_plate }} ({{ parent.vehicle_type }})
+            </p>
+        </div>
+        <div class="text-end">
+            <span class="badge {{ parent.booking_status|badge_status }} px-3 py-2 rounded-pill fs-6">{{ parent.booking_status }}</span>
+            <div class="mt-2">
+                <a href="{{ url_for('driver.my_bookings') }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">Back to My Bookings</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Separate Original Booking Fee vs Overtime Fines Summary -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-3">
+            <div class="card border-0 shadow-sm p-3 kpi-card">
+                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Original Booking Amount</small>
+                <div class="fs-4 fw-bold text-primary">{{ parent.base_booking_amount|currency }}</div>
+                <small class="text-muted">{{ parent.payment_status }} &bull; {{ parent.payment_method }}</small>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-0 shadow-sm p-3 kpi-card kpi-danger">
+                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Total Overtime Fines</small>
+                <div class="fs-4 fw-bold text-danger">{{ parent.total_fine_amount|currency }}</div>
+                <small class="text-muted">Calculated separately per day</small>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-0 shadow-sm p-3 kpi-card kpi-success">
+                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Fines Paid</small>
+                <div class="fs-4 fw-bold text-success">{{ parent.paid_fine_amount|currency }}</div>
+                <small class="text-muted">Verified settlements</small>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-0 shadow-sm p-3 kpi-card kpi-warning">
+                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Unpaid / Accruing Fines</small>
+                <div class="fs-4 fw-bold text-warning">{{ parent.unpaid_fine_amount|currency }}</div>
+                <small class="text-muted">Combined Total: {{ parent.total_payable_with_fines|currency }}</small>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm p-3 mb-4 bg-light small">
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+            <span><strong>Payment Transaction Ref:</strong> <span class="font-monospace text-primary">{{ parent.payment_transaction_id or '—' }}</span></span>
+            <span><strong>Duration Mode:</strong> {{ parent.duration_mode.replace('_', ' ') }}</span>
+            <span><strong>Address:</strong> {{ parent.parking_space.address }}, {{ parent.parking_space.locality }}</span>
+        </div>
+    </div>
+
+    <!-- Individual Daily Sessions -->
+    <h5 class="fw-bold mb-3"><i class="bi bi-calendar3-week me-2 text-primary"></i>Daily Parking Sessions ({{ sessions|length }})</h5>
+    <div class="card border-0 shadow-sm overflow-hidden">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Day</th>
+                        <th>Date &amp; Time</th>
+                        <th>Session Ref</th>
+                        <th>Slot</th>
+                        <th>Base Fee</th>
+                        <th>Overtime</th>
+                        <th>Fine</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in sessions %}
+                        <tr>
+                            <td class="fw-bold">#{{ s.session_index }}</td>
+                            <td>
+                                <div class="fw-semibold">{{ s.booking_date.strftime('%b %d, %Y (%a)') }}</div>
+                                <small class="text-muted">{{ s.start_time.strftime('%H:%M') }} – {{ s.end_time.strftime('%H:%M') }} ({{ s.duration_hours }}h)</small>
+                            </td>
+                            <td class="font-monospace small">{{ s.booking_reference }}</td>
+                            <td><span class="badge bg-light text-dark border">#{{ s.reserved_slot_number or parent.reserved_slot_number or 1 }}</span></td>
+                            <td class="fw-semibold">{{ s.total_price|currency }}</td>
+                            <td>
+                                {% if s.overtime_minutes and s.overtime_minutes > 0 %}
+                                    <span class="text-danger fw-bold">{{ s.overtime_minutes|format_duration_mins }}</span>
+                                {% else %}
+                                    <span class="text-muted">None</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if s.fine_amount and s.fine_amount > 0 %}
+                                    <div class="fw-bold text-danger">{{ s.fine_amount|currency }}</div>
+                                    <small class="badge {{ 'bg-success' if s.fine_payment_status == 'PAID' else 'bg-warning text-dark' }}">{{ s.fine_payment_status }}</small>
+                                {% else %}
+                                    <span class="text-muted">₹0.00</span>
+                                {% endif %}
+                            </td>
+                            <td><span class="badge {{ s.status|badge_status }}">{{ s.display_status }}</span></td>
+                            <td>
+                                <div class="d-flex gap-1 flex-wrap">
+                                    <a href="{{ url_for('driver.booking_ticket', booking_ref=s.booking_reference) }}" class="btn btn-sm btn-outline-primary rounded-pill">Pass</a>
+                                    {% if s.can_pay_fine() %}
+                                        <a href="{{ url_for('driver.pay_fine', booking_id=s.id) }}" class="btn btn-sm btn-danger rounded-pill fw-bold">Pay Fine</a>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

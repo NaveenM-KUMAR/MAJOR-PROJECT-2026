@@ -15,3 +15,5 @@ instance/
 app/static/uploads/*
 !app/static/uploads/.gitkeep
 !app/static/uploads/default_parking.jpg
+!app/static/uploads/sample_space1_qr.png
+backups/

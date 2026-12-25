@@ -7,6 +7,39 @@
     <h3 class="fw-bold mb-1">Booking Management</h3>
     <p class="text-muted small mb-4">Review, approve, or reject reservation requests for your listed spaces</p>
 
+    <!-- Multi-Day Group Requests -->
+    {% if parent_bookings %}
+        <h5 class="fw-bold mb-3 text-primary"><i class="bi bi-calendar3-week me-1"></i> Multi-Day Group Bookings ({{ parent_bookings|length }})</h5>
+        <div class="row g-3 mb-5">
+            {% for grp in parent_bookings %}
+                <div class="col-md-6">
+                    <div class="card border-primary border-opacity-50 shadow-sm p-3">
+                        <div class="d-flex justify-content-between align-items-start mb-1">
+                            <div>
+                                <strong class="text-dark">{{ grp.driver.name }}</strong>
+                                <div class="small font-monospace text-muted">{{ grp.parent_reference }} &bull; {{ grp.selected_dates_count }} days &bull; Slot #{{ grp.reserved_slot_number or 1 }}</div>
+                            </div>
+                            <span class="badge {{ grp.booking_status|badge_status }}">{{ grp.booking_status }}</span>
+                        </div>
+                        <div class="small text-muted mb-2">{{ grp.parking_space.title }} &bull; Base: <strong>{{ grp.base_booking_amount|currency }}</strong>{% if grp.total_fine_amount and grp.total_fine_amount > 0 %} &bull; <span class="text-danger fw-bold">Fines: {{ grp.total_fine_amount|currency }}</span>{% endif %}</div>
+                        {% if grp.booking_status == 'PENDING' %}
+                            <div class="d-flex gap-2">
+                                <form action="{{ url_for('owner.approve_group_booking', parent_id=grp.id) }}" method="POST" class="flex-grow-1">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-success w-100 rounded-pill fw-bold">Approve All {{ grp.selected_dates_count }} Days</button>
+                                </form>
+                                <form action="{{ url_for('owner.reject_group_booking', parent_id=grp.id) }}" method="POST" class="flex-grow-1">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger w-100 rounded-pill">Reject All</button>
+                                </form>
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+
     <!-- Pending Requests -->
     <h5 class="fw-bold mb-3 text-warning"><i class="bi bi-hourglass-split me-1"></i> Pending Approval ({{ pending_bookings|length }})</h5>
     {% if pending_bookings %}
@@ -30,11 +63,13 @@
 
                         <div class="d-flex gap-2">
                             <form action="{{ url_for('owner.approve_booking', booking_id=b.id) }}" method="POST" class="flex-grow-1">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-success w-100 rounded-pill fw-bold">
                                     <i class="bi bi-check-circle me-1"></i> Approve
                                 </button>
                             </form>
                             <form action="{{ url_for('owner.reject_booking', booking_id=b.id) }}" method="POST" class="flex-grow-1">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-outline-danger w-100 rounded-pill">
                                     <i class="bi bi-x-circle me-1"></i> Reject
                                 </button>
@@ -56,15 +91,21 @@
         <div class="row g-3 mb-5">
             {% for b in active_bookings %}
                 <div class="col-md-6">
-                    <div class="card border-primary shadow-sm p-4 bg-light">
+                    <div class="card {{ 'border-danger border-2' if b.status == 'OVERTIME' else 'border-primary' }} shadow-sm p-4 bg-light">
                         <div class="d-flex justify-content-between align-items-start mb-2">
                             <h5 class="fw-bold text-dark mb-0">{{ b.driver.name }} ({{ b.vehicle_plate }})</h5>
-                            <span class="badge bg-primary">PARKED (ACTIVE)</span>
+                            <span class="badge {{ b.status|badge_status }}">{{ 'OVERTIME' if b.status == 'OVERTIME' else 'PARKED (ACTIVE)' }}</span>
                         </div>
                         <p class="text-muted small mb-2">{{ b.parking_space.title }}</p>
                         <div class="small text-muted">
                             Check-in verified: {{ b.check_in_time.strftime('%I:%M %p, %b %d') if b.check_in_time else 'Active' }}
                         </div>
+                        {% if b.status == 'OVERTIME' %}
+                            <div class="mt-2 p-2 bg-danger-subtle text-danger rounded small fw-bold">
+                                <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                                Overtime: {{ b.overtime_minutes|format_duration_mins }} &bull; Current Fine: {{ b.fine_amount|currency }} (Slot stays occupied until exit)
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             {% endfor %}
@@ -84,6 +125,7 @@
                             <i class="bi bi-hourglass-split me-1"></i><strong>30-Min Grace Period:</strong> Bay auto-releases if driver does not check in within 30 mins of start time.
                         </div>
                         <form action="{{ url_for('owner.release_no_show', booking_id=b.id) }}" method="POST" onsubmit="return confirm('Release this bay for other drivers due to no-show? This cancels the reservation and opens the bay immediately.');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill fw-semibold">
                                 <i class="bi bi-box-arrow-up-right me-1"></i> Release Bay (Driver No-Show)
                             </button>
@@ -111,7 +153,7 @@
                             <th>Space</th>
                             <th>Date</th>
                             <th>Vehicle</th>
-                            <th>Revenue</th>
+                            <th>Base / Fine</th>
                             <th>Status / Note</th>
                         </tr>
                     </thead>
@@ -123,7 +165,12 @@
                                 <td>{{ b.parking_space.title }}</td>
                                 <td>{{ b.booking_date.strftime('%b %d, %Y') }}</td>
                                 <td>{{ b.vehicle_plate }}</td>
-                                <td class="text-success fw-bold">{{ b.total_price|currency }}</td>
+                                <td>
+                                    <div class="text-success fw-bold">{{ b.total_price|currency }}</div>
+                                    {% if b.fine_amount and b.fine_amount > 0 %}
+                                        <small class="text-danger fw-bold">+Fine {{ b.fine_amount|currency }} ({{ b.fine_payment_status }})</small>
+                                    {% endif %}
+                                </td>
                                 <td>
                                     <span class="badge {{ b.status|badge_status }}">{{ b.status }}</span>
                                     {% if b.cancellation_reason %}

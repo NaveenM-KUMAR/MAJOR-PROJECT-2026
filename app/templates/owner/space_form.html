@@ -11,6 +11,7 @@
                 <p class="text-muted small mb-4">Provide accurate details, rates, and operating hours for your space.</p>
 
                 <form method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label class="form-label fw-semibold small">Space Title / Name</label>
                         <input type="text" name="title" class="form-control" placeholder="e.g. Spacious Covered Driveway near Metro" value="{{ space.title if space else '' }}" required>
@@ -32,21 +33,34 @@
                         </div>
                     </div>
 
-                    <div class="d-flex justify-content-between align-items-center mb-1">
-                        <label class="form-label fw-semibold small mb-0">GPS Coordinates</label>
-                        <button type="button" class="btn btn-outline-primary btn-sm rounded-pill py-0 px-2" onclick="detectGPSCoords()" style="font-size: 0.75rem;">
-                            <i class="bi bi-crosshair me-1"></i> Detect My Location
-                        </button>
+                    <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-2">
+                        <label class="form-label fw-semibold small mb-0">GPS Coordinates (Click/Drag Map Pin or Paste)</label>
+                        <div class="d-flex gap-1 flex-wrap">
+                            <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill py-0 px-2" onclick="jumpPickerTo(12.9141, 74.8560)" style="font-size: 0.72rem;">Mangalore</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill py-0 px-2" onclick="jumpPickerTo(12.9716, 77.5946)" style="font-size: 0.72rem;">Bangalore</button>
+                            <button type="button" class="btn btn-outline-primary btn-sm rounded-pill py-0 px-2" onclick="detectGPSCoords()" style="font-size: 0.75rem;">
+                                <i class="bi bi-crosshair me-1"></i> Detect My Location
+                            </button>
+                        </div>
                     </div>
-                    <div class="row g-2 mb-3">
+                    <div class="mb-2">
+                        <input type="text" id="coordPasteInput" class="form-control form-control-sm font-monospace" placeholder="Paste Google Maps coordinates (e.g. 12.9420, 74.8075) to jump pin">
+                    </div>
+                    <div class="row g-2 mb-2">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" style="font-size: 0.75rem;">Latitude (GPS)</label>
-                            <input type="number" step="0.000001" id="spaceLat" name="latitude" class="form-control" placeholder="12.9716" value="{{ space.latitude if space else '12.971600' }}" required>
+                            <label class="form-label text-muted small" style="font-size: 0.75rem;">Latitude (-90 to 90)</label>
+                            <input type="number" step="any" min="-90" max="90" id="spaceLat" name="latitude" class="form-control font-monospace" placeholder="12.942000" value="{{ '%.6f'|format(space.latitude|float) if space else '12.914100' }}" required>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" style="font-size: 0.75rem;">Longitude (GPS)</label>
-                            <input type="number" step="0.000001" id="spaceLng" name="longitude" class="form-control" placeholder="77.5946" value="{{ space.longitude if space else '77.594600' }}" required>
+                            <label class="form-label text-muted small" style="font-size: 0.75rem;">Longitude (-180 to 180)</label>
+                            <input type="number" step="any" min="-180" max="180" id="spaceLng" name="longitude" class="form-control font-monospace" placeholder="74.807500" value="{{ '%.6f'|format(space.longitude|float) if space else '74.856000' }}" required>
                         </div>
+                    </div>
+                    <div class="mb-3">
+                        <div id="spacePickerMap" style="height: 260px; border-radius: 12px; border: 1px solid #cbd5e1; z-index: 1;"></div>
+                        <small id="coordStatusText" class="text-muted d-block mt-1" style="font-size: 0.75rem;">
+                            Click anywhere on the map or drag the pin to set the exact parking entrance location.
+                        </small>
                     </div>
 
                     <div class="row g-2 mb-3">
@@ -198,21 +212,100 @@
 
 {% block extra_js %}
 <script>
-function detectGPSCoords() {
-    if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                document.getElementById('spaceLat').value = pos.coords.latitude.toFixed(6);
-                document.getElementById('spaceLng').value = pos.coords.longitude.toFixed(6);
-            },
-            (err) => {
-                alert("Please allow location access in your browser or enter coordinates manually.");
-            },
-            { enableHighAccuracy: true, timeout: 8000 }
-        );
-    } else {
-        alert("Geolocation is not supported by your browser.");
+let pickerMap = null;
+let pickerMarker = null;
+
+function setPickerCoords(lat, lng, statusMsg = null, zoomLevel = null) {
+    if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    const latEl = document.getElementById('spaceLat');
+    const lngEl = document.getElementById('spaceLng');
+    const statusEl = document.getElementById('coordStatusText');
+    latEl.value = lat.toFixed(6);
+    lngEl.value = lng.toFixed(6);
+    if (pickerMarker) pickerMarker.setLatLng([lat, lng]);
+    if (pickerMap) {
+        if (zoomLevel) pickerMap.setView([lat, lng], zoomLevel);
+        else pickerMap.panTo([lat, lng]);
     }
+    if (statusMsg && statusEl) statusEl.innerHTML = statusMsg;
 }
+
+function jumpPickerTo(lat, lng) {
+    setPickerCoords(lat, lng, `<span class="text-primary fw-semibold">Pin moved to ${lat.toFixed(4)}, ${lng.toFixed(4)}. Drag pin to exact gate.</span>`, 13);
+}
+
+function detectGPSCoords() {
+    const statusEl = document.getElementById('coordStatusText');
+    if (!navigator.geolocation) {
+        alert("Geolocation is not supported by your browser. Click the map or paste coordinates instead.");
+        return;
+    }
+    if (statusEl) statusEl.innerHTML = '<span class="text-primary">Requesting GPS location...</span>';
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            const acc = Math.round(pos.coords.accuracy || 0);
+            setPickerCoords(
+                pos.coords.latitude,
+                pos.coords.longitude,
+                `<span class="text-success fw-semibold">GPS detected (±${acc}m accuracy). Drag pin to fine-tune the exact driveway entrance.</span>`,
+                16
+            );
+        },
+        (err) => {
+            let msg = "Could not detect GPS location.";
+            if (err && err.code === 1) msg = "Location permission denied. Click directly on the map or paste Google Maps coordinates.";
+            else if (err && err.code === 2) msg = "Location signal unavailable. Click directly on the map or paste coordinates.";
+            else if (err && err.code === 3) msg = "GPS request timed out. Click the map or paste coordinates.";
+            if (statusEl) statusEl.innerHTML = `<span class="text-danger">${msg}</span>`;
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const latEl = document.getElementById('spaceLat');
+    const lngEl = document.getElementById('spaceLng');
+    const pasteEl = document.getElementById('coordPasteInput');
+    const initLat = parseFloat(latEl.value) || 12.9141;
+    const initLng = parseFloat(lngEl.value) || 74.8560;
+
+    if (typeof L !== 'undefined' && document.getElementById('spacePickerMap')) {
+        pickerMap = L.map('spacePickerMap').setView([initLat, initLng], 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(pickerMap);
+
+        pickerMarker = L.marker([initLat, initLng], { draggable: true }).addTo(pickerMap);
+        pickerMarker.on('dragend', () => {
+            const pos = pickerMarker.getLatLng();
+            setPickerCoords(pos.lat, pos.lng, `<span class="text-success">Pin set to ${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}</span>`);
+        });
+        pickerMap.on('click', (e) => {
+            setPickerCoords(e.latlng.lat, e.latlng.lng, `<span class="text-success">Pin set to ${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}</span>`);
+        });
+    }
+
+    function syncInputsToMap() {
+        const la = parseFloat(latEl.value);
+        const ln = parseFloat(lngEl.value);
+        if (!isNaN(la) && !isNaN(ln) && la >= -90 && la <= 90 && ln >= -180 && ln <= 180) {
+            if (pickerMarker) pickerMarker.setLatLng([la, ln]);
+            if (pickerMap) pickerMap.setView([la, ln], Math.max(pickerMap.getZoom(), 14));
+        }
+    }
+    latEl.addEventListener('change', syncInputsToMap);
+    lngEl.addEventListener('change', syncInputsToMap);
+
+    if (pasteEl) {
+        const parsePair = () => {
+            const m = pasteEl.value.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+            if (m) {
+                setPickerCoords(parseFloat(m[1]), parseFloat(m[2]), `<span class="text-success fw-semibold">Coordinates applied from paste!</span>`, 16);
+            }
+        };
+        pasteEl.addEventListener('input', parsePair);
+        pasteEl.addEventListener('change', parsePair);
+    }
+});
 </script>
 {% endblock %}

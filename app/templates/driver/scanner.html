@@ -173,6 +173,7 @@
 
                 <!-- Manual Space ID Form -->
                 <form method="POST" action="{{ url_for('driver.scanner') }}" id="manualSpaceForm">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3 text-start">
                         <label class="form-label fw-semibold small">Space Number (from wall signboard)</label>
                         <div class="input-group">

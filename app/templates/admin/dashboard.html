@@ -10,7 +10,10 @@
             <div class="badge bg-warning text-dark px-3 py-1 rounded-pill mb-1 fw-bold">ADMINISTRATOR CONTROL CONSOLE</div>
             <h2 class="fw-bold mb-0">System Operations & Oversight</h2>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('admin.overtime_settings') }}" class="btn btn-danger rounded-pill px-3 fw-bold">
+                <i class="bi bi-clock-history me-1"></i> Overtime Fine Settings ({{ analytics.overtime_bookings }} OT)
+            </a>
             <a href="{{ url_for('admin.owners_approval') }}" class="btn btn-primary rounded-pill px-3 fw-bold">
                 <i class="bi bi-shield-check me-1"></i> Owner Verification ({{ analytics.pending_owners }})
             </a>
@@ -47,7 +50,7 @@
             <div class="card p-3 border-0 shadow-sm kpi-card kpi-danger">
                 <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Platform Volume</small>
                 <div class="fs-4 fw-extrabold text-dark">{{ analytics.total_gross_volume|currency }}</div>
-                <small class="text-muted">{{ analytics.total_bookings }} total reservations</small>
+                <small class="text-muted">Base: {{ analytics.total_base_volume|currency }} &bull; Fines: {{ analytics.total_fines_collected|currency }}</small>
             </div>
         </div>
     </div>
@@ -118,10 +121,12 @@
                                 </div>
                                 <div class="d-flex gap-2">
                                     <form action="{{ url_for('admin.handle_owner_action', user_id=owner.id) }}" method="POST">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="action" value="APPROVE">
                                         <button type="submit" class="btn btn-sm btn-success rounded-pill px-3">Approve</button>
                                     </form>
                                     <form action="{{ url_for('admin.handle_owner_action', user_id=owner.id) }}" method="POST">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="action" value="REJECT">
                                         <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3">Reject</button>
                                     </form>

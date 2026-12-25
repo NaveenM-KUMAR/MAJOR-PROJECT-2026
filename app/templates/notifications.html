@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}Notifications — {{ role_label }} — Community Parking System{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-3 border-bottom gap-2">
+        <div>
+            <span class="badge bg-primary-subtle text-primary border border-primary px-3 py-1 rounded-pill fw-bold mb-1">
+                {{ role_label|upper }} ALERTS
+            </span>
+            <h2 class="fw-bold mb-0"><i class="bi bi-bell-fill text-primary me-2"></i>Notifications</h2>
+            <p class="text-muted small mb-0">
+                Showing alerts for <strong>{{ target_user.name }}</strong> ({{ target_user.role }})
+                &bull; <strong>{{ unread_count }}</strong> unread
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <div class="btn-group">
+                <a href="{{ url_for(current_endpoint, filter='all') }}" class="btn btn-sm btn-outline-secondary {{ 'active' if filter_mode != 'unread' else '' }}">All</a>
+                <a href="{{ url_for(current_endpoint, filter='unread') }}" class="btn btn-sm btn-outline-primary {{ 'active' if filter_mode == 'unread' else '' }}">Unread ({{ unread_count }})</a>
+            </div>
+            {% if unread_count > 0 %}
+                <form action="{{ url_for('auth.mark_all_notifications_read') }}" method="POST" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="scope" value="{{ role_scope }}">
+                    <button type="submit" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold">
+                        <i class="bi bi-check2-all me-1"></i> Mark All Read
+                    </button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if notifications %}
+        <div class="d-flex flex-column gap-2">
+            {% for notif in notifications %}
+                <div class="card border-0 shadow-sm p-3 {{ 'border-start border-4 border-primary bg-white' if not notif.is_read else 'bg-light opacity-85' }}">
+                    <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                {% if not notif.is_read %}
+                                    <span class="badge bg-primary rounded-pill" style="font-size:0.65rem;">NEW</span>
+                                {% endif %}
+                                <strong class="text-dark">{{ notif.title }}</strong>
+                            </div>
+                            <p class="text-muted small mb-1">{{ notif.message }}</p>
+                            <small class="text-muted" style="font-size:0.75rem;" title="{{ notif.created_at|format_datetime }}">
+                                <i class="bi bi-clock me-1"></i>{{ notif.created_at|time_ago }}
+                            </small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                            {% if notif.link %}
+                                <a href="{{ url_for('auth.open_notification', notif_id=notif.id, scope=role_scope) }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                    Open <i class="bi bi-arrow-right ms-1"></i>
+                                </a>
+                            {% endif %}
+                            {% if not notif.is_read %}
+                                <form action="{{ url_for('auth.mark_notification_read', notif_id=notif.id) }}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="scope" value="{{ role_scope }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+                                        Mark Read
+                                    </button>
+                                </form>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="card border-0 shadow-sm p-5 text-center text-muted">
+            <i class="bi bi-bell-slash fs-1 d-block mb-2 text-secondary"></i>
+            <p class="mb-0">{% if filter_mode == 'unread' %}You are all caught up — no unread notifications!{% else %}No notifications yet.{% endif %}</p>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

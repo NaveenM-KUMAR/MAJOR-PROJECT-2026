@@ -50,7 +50,7 @@ function renderStatusDonut(canvasId, labels, data) {
             labels: labels,
             datasets: [{
                 data: data,
-                backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#6366f1', '#ef4444'],
+                backgroundColor: ['#10b981', '#3b82f6', '#dc2626', '#f59e0b', '#059669', '#eab308', '#6366f1', '#ef4444'],
                 borderWidth: 2,
                 borderColor: '#ffffff'
             }]

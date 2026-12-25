@@ -112,7 +112,7 @@
 
                                 <!-- In-App Navigation Actions -->
                                 <div class="mt-auto d-flex flex-column gap-2 pt-2 border-top">
-                                    <button type="button" onclick="navigateOnEmergencyMap({{ space.latitude }}, {{ space.longitude }}, '{{ space.title|replace("'", "\\'") }}', {{ space.id }})" class="btn btn-outline-danger py-2 rounded-pill fw-bold">
+                                    <button type="button" onclick='navigateOnEmergencyMap({{ space.latitude|float }}, {{ space.longitude|float }}, {{ space.title|tojson }}, {{ space.id }})' class="btn btn-outline-danger py-2 rounded-pill fw-bold">
                                         <i class="bi bi-sign-turn-right-fill me-1"></i> Navigate on Map
                                     </button>
                                     <a href="{{ url_for('driver.book', space_id=space.id, emergency=1) }}" class="btn btn-danger py-2 rounded-pill fw-bold shadow-sm">
@@ -151,14 +151,14 @@
         const spacesData = {{ spaces_json|tojson|safe if spaces_json is defined else '[]' }};
         const userLat = {{ user_lat|default(12.9716) }};
         const userLng = {{ user_lng|default(77.5946) }};
+        const hasExplicitCoords = {{ 'true' if has_user_coords else 'false' }};
 
         // Initialize Leaflet map with GPS radar and custom parking pins
-        initEmergencyMap('emergencyMap', spacesData, userLat, userLng);
+        initEmergencyMap('emergencyMap', spacesData, userLat, userLng, hasExplicitCoords);
 
-        // Auto-navigate to closest spot if available
-        if (spacesData && spacesData.length > 0) {
+        // Auto-plot initial road route only when explicit GPS coordinates are present
+        if (hasExplicitCoords && spacesData && spacesData.length > 0) {
             const first = spacesData[0];
-            // Plot initial road route to closest spot on load
             setTimeout(() => {
                 navigateOnEmergencyMap(first.latitude, first.longitude, first.title, first.id);
             }, 600);

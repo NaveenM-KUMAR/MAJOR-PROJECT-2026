@@ -9,9 +9,13 @@
             <h3 class="fw-bold mb-0">Platform Reservations Master Log</h3>
             <p class="text-muted small mb-0">Comprehensive record of all driver reservations and states</p>
         </div>
-        <div class="btn-group">
+        <div class="btn-group flex-wrap">
             <a href="{{ url_for('admin.bookings_manage', status='ALL') }}" class="btn btn-sm btn-outline-secondary {{ 'active' if status_filter == 'ALL' else '' }}">All</a>
+            <a href="{{ url_for('admin.bookings_manage', status='UPCOMING') }}" class="btn btn-sm btn-outline-info {{ 'active' if status_filter == 'UPCOMING' else '' }}">Upcoming</a>
             <a href="{{ url_for('admin.bookings_manage', status='ACTIVE') }}" class="btn btn-sm btn-outline-primary {{ 'active' if status_filter == 'ACTIVE' else '' }}">Active</a>
+            <a href="{{ url_for('admin.bookings_manage', status='OVERTIME') }}" class="btn btn-sm btn-outline-danger {{ 'active' if status_filter == 'OVERTIME' else '' }}">Overtime</a>
+            <a href="{{ url_for('admin.bookings_manage', status='FINE_PENDING') }}" class="btn btn-sm btn-outline-warning {{ 'active' if status_filter == 'FINE_PENDING' else '' }}">Fine Pending</a>
+            <a href="{{ url_for('admin.bookings_manage', status='FINE_PAID') }}" class="btn btn-sm btn-outline-success {{ 'active' if status_filter == 'FINE_PAID' else '' }}">Fine Paid</a>
             <a href="{{ url_for('admin.bookings_manage', status='COMPLETED') }}" class="btn btn-sm btn-outline-dark {{ 'active' if status_filter == 'COMPLETED' else '' }}">Completed</a>
             <a href="{{ url_for('admin.bookings_manage', status='PENDING') }}" class="btn btn-sm btn-outline-warning {{ 'active' if status_filter == 'PENDING' else '' }}">Pending</a>
             <a href="{{ url_for('admin.bookings_manage', status='CANCELLED') }}" class="btn btn-sm btn-outline-danger {{ 'active' if status_filter == 'CANCELLED' else '' }}">Cancelled</a>
@@ -28,14 +32,20 @@
                         <th>Parking Space</th>
                         <th>Date & Time</th>
                         <th>Vehicle</th>
-                        <th>Fee</th>
+                        <th>Base Fee</th>
+                        <th>Overtime / Fine</th>
                         <th>Status</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for b in bookings %}
                         <tr>
-                            <td class="fw-bold font-monospace small">{{ b.booking_reference }}</td>
+                            <td>
+                                <div class="fw-bold font-monospace small">{{ b.booking_reference }}</div>
+                                {% if b.parent_booking %}
+                                    <small class="text-primary font-monospace" style="font-size:0.7rem;">Group: {{ b.parent_booking.parent_reference }}</small>
+                                {% endif %}
+                            </td>
                             <td>{{ b.driver.name }} <small class="text-muted d-block">{{ b.driver.phone }}</small></td>
                             <td>{{ b.parking_space.title }} <small class="text-muted d-block">{{ b.parking_space.locality }}</small></td>
                             <td>
@@ -44,6 +54,14 @@
                             </td>
                             <td>{{ b.vehicle_plate }} ({{ b.vehicle_type }})</td>
                             <td class="fw-bold text-dark">{{ b.total_price|currency }}</td>
+                            <td>
+                                {% if b.fine_amount and b.fine_amount > 0 %}
+                                    <div class="fw-bold text-danger">{{ b.fine_amount|currency }}</div>
+                                    <small class="text-muted">{{ b.overtime_minutes|format_duration_mins }} &bull; {{ b.fine_payment_status }}</small>
+                                {% else %}
+                                    <span class="text-muted small">—</span>
+                                {% endif %}
+                            </td>
                             <td>
                                 <span class="badge {{ b.status|badge_status }}">{{ b.status }}</span>
                                 {% if b.is_emergency %}

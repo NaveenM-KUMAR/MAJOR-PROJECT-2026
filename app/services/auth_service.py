@@ -2,16 +2,33 @@ from flask import session
 from app import db
 from app.models.user import User
 from app.services.audit_service import log_audit_event
+from app.services.notification_service import notify_user, notify_admins
 
-def register_user(name, email, phone, password, role='DRIVER', owner_address=None, owner_id_proof=None):
+ALLOWED_PUBLIC_ROLES = ('DRIVER', 'OWNER')
+
+
+def register_user(name, email, phone, password, role='DRIVER', owner_address=None, owner_id_proof=None, allow_admin=False):
     """
     Registers a new Driver or Owner user.
-    Owners automatically enter 'PENDING' approval status.
+    ADMIN accounts cannot be created through public registration (allow_admin must be True
+    for internal setup/CLI calls only).
+    Owners automatically enter 'PENDING' approval status and trigger Admin notifications.
     """
     email = email.strip().lower()
     phone = phone.strip()
     name = name.strip()
-    
+    role = (role or 'DRIVER').strip().upper()
+
+    if role not in ALLOWED_PUBLIC_ROLES and not (allow_admin and role == 'ADMIN'):
+        log_audit_event(
+            action='PRIVILEGE_ESCALATION_BLOCKED',
+            target_entity='User',
+            target_id=None,
+            details=f"Blocked unauthorized registration attempt with role={role} for email={email}",
+            actor_id=None
+        )
+        return False, "Invalid account role selected. Only Driver or Space Owner accounts can be registered."
+
     if User.query.filter((User.email == email) | (User.phone == phone)).first():
         return False, "An account with this email address or phone number already exists."
         
@@ -30,6 +47,28 @@ def register_user(name, email, phone, password, role='DRIVER', owner_address=Non
         user.owner_id_proof = owner_id_proof
     
     db.session.add(user)
+    db.session.flush()
+
+    if role == 'OWNER':
+        notify_admins(
+            title="New Owner Verification Pending",
+            message=f"{user.name} ({user.email}) registered as a Property Owner and is awaiting KYC approval.",
+            link="/admin/owners?status=PENDING"
+        )
+        notify_user(
+            user.id,
+            title="Owner Application Received",
+            message="Thank you for registering! Your property owner application is pending admin verification.",
+            link="/owner/approval-status"
+        )
+    else:
+        notify_user(
+            user.id,
+            title="Welcome to Community Parking!",
+            message="Your driver account is active. Search nearby spaces and book hourly or multi-day parking.",
+            link="/driver/search"
+        )
+
     db.session.commit()
     
     log_audit_event(
@@ -105,6 +144,8 @@ def logout_user():
         session.pop(f'{current_role}_email', None)
         session.pop(f'{current_role}_role', None)
         session.pop(f'{current_role}_status', None)
+        if current_role == 'owner':
+            session.pop('owner_role_status', None)
 
     session.pop('user_id', None)
     session.pop('user_name', None)

@@ -6,8 +6,8 @@ from app.services.qr_service import generate_qr_base64
 
 def test_qr_generation_and_checkin_checkout(app, test_data):
     with app.app_context():
-        # Create booking and approve
-        b_date = utcnow().date()
+        # Create booking and approve (use tomorrow so on-time check-out does not depend on wall-clock hour)
+        b_date = utcnow().date() + timedelta(days=1)
         success, booking = create_booking(
             user_id=test_data['driver_id'],
             parking_space_id=test_data['space_id'],

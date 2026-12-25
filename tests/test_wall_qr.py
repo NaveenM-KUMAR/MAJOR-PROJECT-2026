@@ -112,13 +112,13 @@ def test_driver_self_check_in_out_lifecycle(client, app_instance):
     assert b"No Active Reservation Found" in resp1.data
     assert b"Reserve &amp; Park Right Now" in resp1.data or b"Reserve & Park Right Now" in resp1.data
 
-    # Step 2: Create an APPROVED booking
+    # Step 2: Create an APPROVED booking (tomorrow so on-time check-out is independent of wall-clock time)
     with app_instance.app_context():
         booking = Booking(
             booking_reference=Booking.generate_reference(),
             user_id=driver_id,
             parking_space_id=space_id,
-            booking_date=utcnow().date(),
+            booking_date=utcnow().date() + timedelta(days=1),
             start_time=time(10, 0),
             end_time=time(12, 0),
             duration_hours=Decimal('2.0'),

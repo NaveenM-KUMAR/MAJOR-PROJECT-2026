@@ -14,11 +14,56 @@
         </a>
     </div>
 
+    <!-- Multi-Day Grouped Bookings Summary -->
+    {% if multi_day_groups %}
+        <div class="mb-4">
+            <h5 class="fw-bold mb-2"><i class="bi bi-calendar3-week text-primary me-2"></i>Multi-Day Bookings ({{ multi_day_groups|length }})</h5>
+            <div class="row g-3">
+                {% for grp in multi_day_groups %}
+                    <div class="col-md-6">
+                        <div class="card border-0 shadow-sm p-3 border-start border-4 border-primary">
+                            <div class="d-flex justify-content-between align-items-start mb-1">
+                                <div>
+                                    <h6 class="fw-bold text-dark mb-0">{{ grp.parking_space.title }}</h6>
+                                    <small class="font-monospace text-muted">{{ grp.parent_reference }} &bull; Slot #{{ grp.reserved_slot_number or 1 }} &bull; {{ grp.selected_dates_count }} days</small>
+                                </div>
+                                <span class="badge {{ grp.booking_status|badge_status }}">{{ grp.booking_status }}</span>
+                            </div>
+                            <div class="d-flex flex-wrap gap-1 my-2">
+                                {% for s in grp.sessions %}
+                                    <span class="badge bg-light text-dark border small" style="font-size:0.7rem;">
+                                        {{ s.booking_date.strftime('%b %d') }}
+                                        {% if s.status == 'OVERTIME' %}<span class="text-danger fw-bold">•OT</span>{% elif s.status == 'FINE_PENDING' %}<span class="text-warning fw-bold">•Fine</span>{% endif %}
+                                    </span>
+                                {% endfor %}
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center small pt-2 border-top flex-wrap gap-2">
+                                <div>
+                                    <span>Base: <strong>{{ grp.base_booking_amount|currency }}</strong></span>
+                                    {% if grp.total_fine_amount and grp.total_fine_amount > 0 %}
+                                        <span class="text-danger ms-2">Fines: <strong>{{ grp.total_fine_amount|currency }}</strong></span>
+                                    {% endif %}
+                                </div>
+                                <a href="{{ url_for('driver.parent_booking_detail', parent_ref=grp.parent_reference) }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">View All Dates</a>
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </div>
+    {% endif %}
+
     <!-- Tabs Navigation -->
-    <ul class="nav nav-pills mb-4 gap-2" id="bookingTabs" role="tablist">
+    <ul class="nav nav-pills mb-4 gap-2 flex-wrap" id="bookingTabs" role="tablist">
         <li class="nav-item">
             <button class="nav-link active rounded-pill px-4 fw-bold" id="active-tab" data-bs-toggle="pill" data-bs-target="#active" type="button">
-                Active ({{ active_bookings|length }})
+                Active / Overtime ({{ active_bookings|length }})
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link rounded-pill px-4 fw-bold" id="fines-tab" data-bs-toggle="pill" data-bs-target="#fines" type="button">
+                Fine Pending ({{ fine_pending_bookings|length }})
+                {% if fine_pending_bookings %}<span class="badge bg-danger ms-1">!</span>{% endif %}
             </button>
         </li>
         <li class="nav-item">
@@ -28,7 +73,7 @@
         </li>
         <li class="nav-item">
             <button class="nav-link rounded-pill px-4 fw-bold" id="completed-tab" data-bs-toggle="pill" data-bs-target="#completed" type="button">
-                Completed ({{ completed_bookings|length }})
+                Completed / Fine Paid ({{ completed_bookings|length }})
             </button>
         </li>
         <li class="nav-item">
@@ -40,26 +85,42 @@
 
     <!-- Tabs Content -->
     <div class="tab-content" id="bookingTabsContent">
-        <!-- Active Tab -->
+        <!-- Active & Overtime Tab -->
         <div class="tab-pane fade show active" id="active">
             {% if active_bookings %}
                 <div class="row g-4">
                     {% for b in active_bookings %}
                         <div class="col-md-6">
-                            <div class="card border-primary border-2 shadow-sm p-4">
+                            <div class="card {{ 'border-danger' if b.status == 'OVERTIME' else 'border-primary' }} border-2 shadow-sm p-4">
                                 <div class="d-flex justify-content-between align-items-start mb-2">
-                                    <h5 class="fw-bold text-dark mb-0">{{ b.parking_space.title }}</h5>
-                                    <span class="badge bg-primary">ACTIVE</span>
+                                    <div>
+                                        <h5 class="fw-bold text-dark mb-0">{{ b.parking_space.title }}</h5>
+                                        {% if b.parent_booking %}
+                                            <small class="text-muted font-monospace">Group: {{ b.parent_booking.parent_reference }} (Day {{ b.session_index }})</small>
+                                        {% endif %}
+                                    </div>
+                                    <span class="badge {{ b.status|badge_status }}">{{ b.status }}</span>
                                 </div>
                                 <p class="text-muted small mb-2"><i class="bi bi-geo-alt me-1"></i>{{ b.parking_space.address }}</p>
+                                {% if b.status == 'OVERTIME' %}
+                                    <div class="alert alert-danger py-2 px-3 small mb-2">
+                                        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                                        <strong>OVERTIME:</strong> {{ b.overtime_minutes|format_duration_mins }} past {{ b.end_time.strftime('%I:%M %p') }}.
+                                        Current Fine: <strong>{{ b.fine_amount|currency }}</strong>. Slot stays occupied until exit.
+                                    </div>
+                                {% endif %}
                                 <div class="p-3 bg-light rounded-3 border mb-3 small">
                                     <div><strong>Checked-In:</strong> {{ b.check_in_time.strftime('%I:%M %p, %b %d') if b.check_in_time else 'Active' }}</div>
+                                    <div><strong>Booked End:</strong> {{ b.booking_date.strftime('%b %d') }} {{ b.end_time.strftime('%I:%M %p') }}</div>
                                     <div><strong>Vehicle:</strong> {{ b.vehicle_plate }} ({{ b.vehicle_type }})</div>
-                                    <div><strong>Fee:</strong> {{ b.total_price|currency }}</div>
+                                    <div><strong>Original Booking Fee:</strong> {{ b.total_price|currency }}</div>
+                                    {% if b.fine_amount and b.fine_amount > 0 %}
+                                        <div class="text-danger fw-bold"><strong>Accruing Overtime Fine:</strong> {{ b.fine_amount|currency }} ({{ b.fine_payment_status }})</div>
+                                    {% endif %}
                                 </div>
                                 <div class="d-flex gap-2 flex-wrap">
                                     <a href="{{ url_for('driver.space_scan', space_id=b.parking_space_id, auto=1) }}" class="btn btn-warning text-dark rounded-pill flex-grow-1 fw-bold shadow-sm">
-                                        <i class="bi bi-box-arrow-right me-1"></i> Check-Out & Exit Now
+                                        <i class="bi bi-box-arrow-right me-1"></i> Check-Out &amp; Exit Now
                                     </a>
                                     <a href="{{ url_for('driver.scanner', mode='exit') }}" class="btn btn-outline-primary rounded-pill px-3">
                                         <i class="bi bi-camera me-1"></i> Scan Sign
@@ -75,6 +136,43 @@
             {% else %}
                 <div class="card border-0 shadow-sm p-5 text-center text-muted">
                     <p class="mb-0">No vehicle currently parked.</p>
+                </div>
+            {% endif %}
+        </div>
+
+        <!-- Fine Pending Tab -->
+        <div class="tab-pane fade" id="fines">
+            {% if fine_pending_bookings %}
+                <div class="row g-4">
+                    {% for b in fine_pending_bookings %}
+                        <div class="col-md-6">
+                            <div class="card border-warning border-2 shadow-sm p-4">
+                                <div class="d-flex justify-content-between align-items-start mb-2">
+                                    <h5 class="fw-bold text-dark mb-0">{{ b.parking_space.title }}</h5>
+                                    <span class="badge bg-warning text-dark">FINE PENDING</span>
+                                </div>
+                                <div class="p-3 bg-light rounded-3 border mb-3 small">
+                                    <div><strong>Booking Ref:</strong> <span class="font-monospace">{{ b.booking_reference }}</span></div>
+                                    <div><strong>Booked End:</strong> {{ b.booking_date.strftime('%b %d, %Y') }} {{ b.end_time.strftime('%I:%M %p') }}</div>
+                                    <div><strong>Actual Exit:</strong> {{ b.effective_exit_time.strftime('%b %d, %Y %I:%M %p') if b.effective_exit_time else '—' }}</div>
+                                    <div><strong>Overtime Duration:</strong> <span class="text-danger fw-bold">{{ b.overtime_minutes|format_duration_mins }}</span></div>
+                                    <hr class="my-2">
+                                    <div class="d-flex justify-content-between"><span>Original Booking Amount:</span><strong>{{ b.total_price|currency }}</strong></div>
+                                    <div class="d-flex justify-content-between text-danger"><span>Overtime Fine Due:</span><strong>{{ b.fine_amount|currency }}</strong></div>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <a href="{{ url_for('driver.pay_fine', booking_id=b.id) }}" class="btn btn-danger rounded-pill flex-grow-1 fw-bold">
+                                        <i class="bi bi-credit-card me-1"></i> Pay Fine ({{ b.fine_amount|currency }})
+                                    </a>
+                                    <a href="{{ url_for('driver.booking_ticket', booking_ref=b.booking_reference) }}" class="btn btn-outline-secondary rounded-pill px-3">Details</a>
+                                </div>
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="card border-0 shadow-sm p-5 text-center text-muted">
+                    <p class="mb-0">No pending overtime fines.</p>
                 </div>
             {% endif %}
         </div>
@@ -123,6 +221,7 @@
                                                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                                             </div>
                                             <form action="{{ url_for('driver.cancel_booking', booking_id=b.id) }}" method="POST">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                 <div class="modal-body text-start">
                                                     <p class="text-muted small">
                                                         Are you sure you want to cancel your reservation for <strong>{{ b.parking_space.title }}</strong>?
@@ -161,7 +260,7 @@
             {% endif %}
         </div>
 
-        <!-- Completed Tab -->
+        <!-- Completed / Fine Paid Tab -->
         <div class="tab-pane fade" id="completed">
             {% if completed_bookings %}
                 <div class="row g-4">
@@ -170,13 +269,17 @@
                             <div class="card border-0 shadow-sm p-4">
                                 <div class="d-flex justify-content-between align-items-start mb-2">
                                     <h5 class="fw-bold text-dark mb-0">{{ b.parking_space.title }}</h5>
-                                    <span class="badge bg-dark">COMPLETED</span>
+                                    <span class="badge {{ b.status|badge_status }}">{{ b.status }}</span>
                                 </div>
                                 <p class="text-muted small mb-2"><i class="bi bi-geo-alt me-1"></i>{{ b.parking_space.address }}</p>
                                 <div class="p-3 bg-light rounded-3 border mb-3 small">
                                     <div><strong>Session Date:</strong> {{ b.booking_date.strftime('%b %d, %Y') }}</div>
                                     <div><strong>Vehicle:</strong> {{ b.vehicle_plate }}</div>
-                                    <div><strong>Total Paid:</strong> {{ b.total_price|currency }}</div>
+                                    <div><strong>Original Booking Fee:</strong> {{ b.total_price|currency }}</div>
+                                    {% if b.fine_amount and b.fine_amount > 0 %}
+                                        <div class="text-success"><strong>Overtime Fine Paid:</strong> {{ b.fine_amount|currency }} ({{ b.overtime_minutes|format_duration_mins }})</div>
+                                        {% if b.fine_transaction_id %}<div class="text-muted font-monospace" style="font-size:0.75rem;">Fine Txn: {{ b.fine_transaction_id }}</div>{% endif %}
+                                    {% endif %}
                                 </div>
                                 
                                 {% if b.review %}
@@ -197,6 +300,7 @@
                                                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                                                 </div>
                                                 <form action="{{ url_for('driver.submit_review', booking_id=b.id) }}" method="POST">
+                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                     <div class="modal-body">
                                                         <h6 class="fw-bold mb-3">{{ b.parking_space.title }}</h6>
                                                         <div class="mb-3">

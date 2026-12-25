@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}Pay Overtime Fine — {{ booking.booking_reference }}{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-lg-7">
+            <div class="card border-0 shadow-sm p-4 p-md-5">
+                <div class="d-flex justify-content-between align-items-start mb-3 pb-3 border-bottom flex-wrap gap-2">
+                    <div>
+                        <span class="badge bg-danger-subtle text-danger border border-danger px-3 py-1 rounded-pill fw-bold mb-1">
+                            OVERTIME FINE SETTLEMENT
+                        </span>
+                        <h4 class="fw-bold mb-0">Pay Overtime Parking Fine</h4>
+                        <p class="text-muted small mb-0">{{ booking.parking_space.title }} &bull; Ref: <span class="font-monospace">{{ booking.booking_reference }}</span></p>
+                    </div>
+                    <span class="badge {{ booking.status|badge_status }} px-3 py-2 rounded-pill">{{ booking.display_status }}</span>
+                </div>
+
+                <!-- Separate Original Amount vs Overtime Fine Summary -->
+                <div class="p-3 bg-light rounded-3 border mb-4 small">
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <span class="text-muted d-block">Booked End Time</span>
+                            <strong class="text-dark">{{ fine.scheduled_end_at.strftime('%b %d, %Y %I:%M %p') }}</strong>
+                        </div>
+                        <div class="col-6">
+                            <span class="text-muted d-block">Actual Vehicle Exit</span>
+                            <strong class="text-dark">{{ fine.actual_exit_at.strftime('%b %d, %Y %I:%M %p') if fine.actual_exit_at else '—' }}</strong>
+                        </div>
+                        <div class="col-6">
+                            <span class="text-muted d-block">Overtime Duration</span>
+                            <strong class="text-danger">{{ fine.overtime_minutes|format_duration_mins }} ({{ fine.overtime_minutes }} min)</strong>
+                        </div>
+                        <div class="col-6">
+                            <span class="text-muted d-block">Applied Rule</span>
+                            <strong class="text-dark">₹{{ fine.applied_rate_per_interval }} / {{ fine.applied_interval_minutes }} min ({{ fine.applied_rounding_policy }})</strong>
+                        </div>
+                    </div>
+                    <hr class="my-2">
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Original Booking Amount (Already billed separately):</span>
+                        <span class="fw-semibold text-dark">{{ booking.total_price|currency }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Billable Intervals (Grace: {{ fine.applied_grace_minutes }} min):</span>
+                        <span class="fw-semibold text-dark">{{ fine.billable_intervals }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center pt-2 border-top">
+                        <strong class="text-dark fs-6">Overtime Fine Due Now:</strong>
+                        <strong class="fs-4 text-danger">{{ fine.fine_amount|currency }}</strong>
+                    </div>
+                </div>
+
+                <!-- Fine Payment Form reusing existing payment gateway -->
+                <form id="finePaymentForm" method="POST" action="{{ url_for('driver.pay_fine', booking_id=booking.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+                    <input type="hidden" name="payment_method" id="finePaymentMethod" value="UPI / Google Pay">
+
+                    <h6 class="fw-bold text-dark text-uppercase small mb-3">Select Payment Method</h6>
+
+                    <ul class="nav nav-pills nav-fill bg-light p-2 border rounded-top gap-1" role="tablist">
+                        <li class="nav-item">
+                            <button class="nav-link active rounded-pill fw-bold btn-sm" data-bs-toggle="pill" data-bs-target="#fine-upi" type="button" onclick="setFineMethod('UPI / Google Pay')">
+                                <i class="bi bi-qr-code me-1 text-success"></i> UPI &amp; QR
+                            </button>
+                        </li>
+                        <li class="nav-item">
+                            <button class="nav-link rounded-pill fw-bold btn-sm" data-bs-toggle="pill" data-bs-target="#fine-card" type="button" onclick="setFineMethod('Credit / Debit Card')">
+                                <i class="bi bi-credit-card-2-front me-1 text-primary"></i> Card
+                            </button>
+                        </li>
+                        <li class="nav-item">
+                            <button class="nav-link rounded-pill fw-bold btn-sm" data-bs-toggle="pill" data-bs-target="#fine-nb" type="button" onclick="setFineMethod('Net Banking')">
+                                <i class="bi bi-bank me-1 text-info"></i> Net Banking
+                            </button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content p-4 border border-top-0 rounded-bottom mb-4 bg-white">
+                        <div class="tab-pane fade show active" id="fine-upi">
+                            <div class="row align-items-center g-3">
+                                <div class="col-md-5 text-center">
+                                    <div class="p-2 border rounded-3 d-inline-block bg-white shadow-sm">
+                                        <img src="{{ upi_data.qr_base64 }}" alt="Fine UPI QR" style="width: 165px; height: 165px; object-fit: contain;">
+                                    </div>
+                                    <div class="small text-muted font-monospace mt-1">{{ upi_data.payee_vpa }}</div>
+                                </div>
+                                <div class="col-md-7">
+                                    <h6 class="fw-bold mb-1">Pay Direct via UPI</h6>
+                                    <p class="small text-muted mb-2">Scan the QR or tap below on mobile to settle the exact fine of <strong>{{ fine.fine_amount|currency }}</strong>.</p>
+                                    <a href="{{ upi_data.upi_uri }}" class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold mb-3">
+                                        <i class="bi bi-box-arrow-up-right me-1"></i> Open UPI App
+                                    </a>
+                                    <div>
+                                        <label class="form-label small text-muted mb-1">UPI Ref No. / UTR (Optional)</label>
+                                        <input type="text" name="external_utr" class="form-control form-control-sm font-monospace" placeholder="e.g. 423987123456" maxlength="40">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="tab-pane fade" id="fine-card">
+                            <p class="small text-muted mb-2">Card payment via built-in sandbox verification gateway.</p>
+                            <input type="text" class="form-control mb-2 font-monospace" placeholder="4532 •••• •••• 8921" maxlength="19">
+                            <div class="row g-2">
+                                <div class="col-6"><input type="text" class="form-control text-center" placeholder="MM/YY" maxlength="5"></div>
+                                <div class="col-6"><input type="password" class="form-control text-center" placeholder="CVV" maxlength="4"></div>
+                            </div>
+                        </div>
+
+                        <div class="tab-pane fade" id="fine-nb">
+                            <label class="form-label small text-muted">Select Bank</label>
+                            <select class="form-select">
+                                <option>HDFC Bank</option>
+                                <option>State Bank of India (SBI)</option>
+                                <option>ICICI Bank</option>
+                                <option>Axis Bank</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <button type="submit" id="payFineBtn" class="btn btn-danger w-100 py-3 rounded-pill fw-bold fs-6 shadow-sm">
+                        <i class="bi bi-lock-fill me-1"></i> Pay Overtime Fine ({{ fine.fine_amount|currency }})
+                    </button>
+                    <div class="text-center mt-2">
+                        <a href="{{ url_for('driver.booking_ticket', booking_ref=booking.booking_reference) }}" class="small text-muted text-decoration-none">Back to Booking Pass</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+function setFineMethod(m) {
+    document.getElementById('finePaymentMethod').value = m;
+}
+document.getElementById('finePaymentForm')?.addEventListener('submit', function() {
+    const btn = document.getElementById('payFineBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Verifying Payment...';
+});
+</script>
+{% endblock %}

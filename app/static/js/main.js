@@ -15,8 +15,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initialize Geolocation Auto-Detection if element exists
     const geoBtn = document.getElementById('detectLocationBtn');
     if (geoBtn) {
+        const originalGeoHtml = geoBtn.innerHTML;
         geoBtn.addEventListener('click', () => {
             if (navigator.geolocation) {
+                geoBtn.disabled = true;
                 geoBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Locating...';
                 navigator.geolocation.getCurrentPosition(
                     (pos) => {
@@ -26,20 +28,26 @@ document.addEventListener('DOMContentLoaded', () => {
                         const latInput = document.getElementById('latInput');
                         const lngInput = document.getElementById('lngInput');
                         if (latInput && lngInput) {
-                            latInput.value = lat;
-                            lngInput.value = lng;
+                            latInput.value = lat.toFixed(6);
+                            lngInput.value = lng.toFixed(6);
                         }
                         
                         // If on search or emergency page, reload with coordinates
                         const urlParams = new URLSearchParams(window.location.search);
-                        urlParams.set('lat', lat);
-                        urlParams.set('lng', lng);
+                        urlParams.set('lat', lat.toFixed(6));
+                        urlParams.set('lng', lng.toFixed(6));
                         window.location.search = urlParams.toString();
                     },
                     (err) => {
-                        showToast('Could not retrieve your location. Please ensure location permissions are enabled.', 'warning');
-                        geoBtn.innerHTML = '<i class="bi bi-geo-alt-fill me-1"></i> Use My Location';
-                    }
+                        geoBtn.disabled = false;
+                        geoBtn.innerHTML = originalGeoHtml;
+                        let reason = 'Could not retrieve your location.';
+                        if (err && err.code === 1) reason = 'Location permission denied. Please allow location access in your browser.';
+                        else if (err && err.code === 2) reason = 'Location signal unavailable on this device. Try moving near a window or pick manually.';
+                        else if (err && err.code === 3) reason = 'Location request timed out. Please try again.';
+                        showToast(reason, 'warning');
+                    },
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
                 );
             } else {
                 showToast('Geolocation is not supported by your browser.', 'danger');
@@ -78,7 +86,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Dynamic Live Slot Availability Check on Booking Form
+    // Dynamic Live Slot Availability Check on legacy/simple single-date Booking Form
+    // Skip when the unified multi-day booking controller (#durationSelector) is active on book.html
+    const hasMultiDayController = document.getElementById('durationSelector') !== null;
     const bookingDateInput = document.getElementById('booking_date');
     const startTimeInput = document.getElementById('start_time');
     const endTimeInput = document.getElementById('end_time');
@@ -88,6 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const pricePerHourVal = parseFloat(document.getElementById('pricePerHourVal')?.value || 0);
 
     function checkLiveAvailability() {
+        if (hasMultiDayController) return;
         if (!bookingDateInput || !startTimeInput || !endTimeInput || !spaceIdInput || !availNotice) return;
         
         const dateVal = bookingDateInput.value;
@@ -116,7 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         const eH = parseInt(endVal.split(':')[0]) + parseInt(endVal.split(':')[1])/60;
                         const dur = Math.max(0.5, eH - sH);
                         const estPrice = (dur * pricePerHourVal).toFixed(2);
-                        priceDisplay.innerText = `₹${estPrice} (${dur.toFixed(1)} hrs)`;
+                        priceDisplay.innerText = `₹${estPrice}`;
                     }
                 })
                 .catch(err => {
@@ -126,9 +137,77 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    if (bookingDateInput && startTimeInput && endTimeInput) {
+    if (!hasMultiDayController && bookingDateInput && startTimeInput && endTimeInput) {
         bookingDateInput.addEventListener('change', checkLiveAvailability);
         startTimeInput.addEventListener('change', checkLiveAvailability);
         endTimeInput.addEventListener('change', checkLiveAvailability);
+    }
+
+    // Live role-scoped notification polling (Driver / Owner / Admin tabs stay independent)
+    const notifRoot = document.getElementById('notifDropdownRoot');
+    if (notifRoot) {
+        const roleScope = notifRoot.dataset.roleScope || '';
+        const badgeEl = document.getElementById('notifBadge');
+        const chipEl = document.getElementById('notifNewChip');
+        const listEl = document.getElementById('notifListContainer');
+
+        function escapeHtml(str) {
+            return String(str || '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+        }
+
+        function getCsrfToken() {
+            const meta = document.querySelector('meta[name="csrf-token"]');
+            return meta ? meta.getAttribute('content') || '' : '';
+        }
+
+        function refreshNotifications() {
+            const csrfVal = getCsrfToken();
+            fetch(`/api/notifications?scope=${encodeURIComponent(roleScope)}&limit=8`)
+                .then(res => res.ok ? res.json() : null)
+                .then(data => {
+                    if (!data || !data.success) return;
+                    const count = Number(data.unread_count || 0);
+                    if (badgeEl) {
+                        badgeEl.textContent = String(count);
+                        badgeEl.classList.toggle('d-none', count <= 0);
+                    }
+                    if (chipEl) {
+                        chipEl.textContent = `${count} new`;
+                        chipEl.classList.toggle('d-none', count <= 0);
+                    }
+                    if (listEl && Array.isArray(data.notifications)) {
+                        if (!data.notifications.length) {
+                            listEl.innerHTML = '<li class="text-center text-muted small py-3">No notifications yet</li>';
+                            return;
+                        }
+                        listEl.innerHTML = data.notifications.map(n => {
+                            const unreadCls = n.is_read ? 'border-transparent' : 'bg-light border-primary-subtle';
+                            const openBtn = n.link
+                                ? `<a href="/notifications/open/${n.id}?scope=${encodeURIComponent(roleScope)}" class="small fw-semibold text-primary text-decoration-none" style="font-size:0.75rem;">Open <i class="bi bi-arrow-right"></i></a>`
+                                : '';
+                            const markBtn = n.is_read ? '' : `
+                                <form action="/notifications/mark-read/${n.id}" method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="${escapeHtml(csrfVal)}">
+                                    <input type="hidden" name="scope" value="${escapeHtml(roleScope)}">
+                                    <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" style="font-size:0.75rem;">Mark as read</button>
+                                </form>`;
+                            return `
+                                <li class="mb-2 p-2 rounded border ${unreadCls}">
+                                    <div class="d-flex justify-content-between align-items-start gap-2">
+                                        <strong class="small text-dark">${escapeHtml(n.title)}</strong>
+                                        <small class="text-muted flex-shrink-0" style="font-size:0.72rem;">${escapeHtml(n.created_at)}</small>
+                                    </div>
+                                    <p class="small text-muted mb-1">${escapeHtml(n.message)}</p>
+                                    <div class="d-flex align-items-center gap-3">${openBtn}${markBtn}</div>
+                                </li>`;
+                        }).join('');
+                    }
+                })
+                .catch(() => {});
+        }
+
+        setInterval(refreshNotifications, 30000);
     }
 });

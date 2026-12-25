@@ -39,6 +39,7 @@
                             <td>
                                 {% if u.id != session['user_id'] %}
                                     <form action="{{ url_for('admin.toggle_user_suspension', user_id=u.id) }}" method="POST">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <button type="submit" class="btn btn-sm {{ 'btn-outline-danger' if u.status == 'ACTIVE' else 'btn-outline-success' }} rounded-pill">
                                             {{ 'Suspend' if u.status == 'ACTIVE' else 'Reactivate' }}
                                         </button>

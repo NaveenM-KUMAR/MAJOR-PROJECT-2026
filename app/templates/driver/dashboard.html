@@ -20,17 +20,35 @@
         </div>
     </div>
 
-    <!-- Active / Checked-In Parking Session Banner -->
+    <!-- Pending Overtime Fines Alert -->
+    {% if pending_fines %}
+        <div class="alert alert-warning border-warning border-2 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+            <div>
+                <strong><i class="bi bi-exclamation-octagon-fill text-danger me-1"></i> {{ pending_fines|length }} Overtime Fine(s) Pending Payment</strong>
+                <div class="small text-muted">Please settle pending overtime fines to keep your account in good standing.</div>
+            </div>
+            <a href="{{ url_for('driver.pay_fine', booking_id=pending_fines[0].id) }}" class="btn btn-danger btn-sm rounded-pill px-3 fw-bold">
+                Pay Fine ({{ pending_fines[0].fine_amount|currency }})
+            </a>
+        </div>
+    {% endif %}
+
+    <!-- Active / Overtime Checked-In Parking Session Banner -->
     {% if active_booking %}
-        <div class="card bg-primary text-white border-0 shadow-sm p-4 mb-4">
+        <div class="card {{ 'bg-danger' if active_booking.status == 'OVERTIME' else 'bg-primary' }} text-white border-0 shadow-sm p-4 mb-4">
             <div class="row align-items-center">
                 <div class="col-md-8">
-                    <span class="badge bg-white text-primary fw-bold mb-2">CURRENTLY PARKED (ACTIVE)</span>
+                    <span class="badge bg-white {{ 'text-danger' if active_booking.status == 'OVERTIME' else 'text-primary' }} fw-bold mb-2">
+                        {{ 'OVERTIME — EXIT PROMPTLY' if active_booking.status == 'OVERTIME' else 'CURRENTLY PARKED (ACTIVE)' }}
+                    </span>
                     <h4 class="fw-bold mb-1">{{ active_booking.parking_space.title }}</h4>
                     <p class="mb-2 text-white-50"><i class="bi bi-geo-alt me-1"></i>{{ active_booking.parking_space.address }}</p>
                     <div class="small text-white-50">
-                        Check-in: {{ active_booking.check_in_time.strftime('%I:%M %p, %b %d') if active_booking.check_in_time else 'N/A' }} | 
+                        Check-in: {{ active_booking.check_in_time.strftime('%I:%M %p, %b %d') if active_booking.check_in_time else 'N/A' }} |
                         Vehicle: {{ active_booking.vehicle_plate }}
+                        {% if active_booking.status == 'OVERTIME' %}
+                            | <strong class="text-warning">Overtime: {{ active_booking.overtime_minutes|format_duration_mins }} (Fine: {{ active_booking.fine_amount|currency }})</strong>
+                        {% endif %}
                     </div>
                 </div>
                 <div class="col-md-4 text-md-end mt-3 mt-md-0 d-flex flex-column gap-2">

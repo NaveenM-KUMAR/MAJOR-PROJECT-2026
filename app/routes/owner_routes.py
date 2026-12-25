@@ -5,10 +5,18 @@ from app import db
 from app.models.user import User
 from app.models.parking import ParkingSpace, ParkingImage
 from app.models.booking import Booking
+from app.models.parent_booking import ParentBooking
 from app.models.review import Review
 from app.utils.decorators import login_required, role_required, approved_owner_required
 from app.utils.file_handler import save_uploaded_file
-from app.services.booking_service import update_booking_status, process_qr_check_in, process_qr_check_out, auto_cancel_no_shows
+from app.services.booking_service import (
+    update_booking_status,
+    approve_parent_booking,
+    process_qr_check_in,
+    process_qr_check_out,
+    auto_cancel_no_shows,
+)
+from app.services.overtime_service import detect_and_process_overtime
 from app.services.analytics_service import get_owner_revenue_analytics
 from app.services.audit_service import log_audit_event
 from app.services.qr_service import generate_space_qr_base64
@@ -40,10 +48,11 @@ def dashboard():
         Booking.status == 'PENDING'
     ).order_by(Booking.created_at.desc()).all()
 
-    # Active checked-in vehicles
+    # Active checked-in / overtime vehicles
+    detect_and_process_overtime()
     active_bookings = Booking.query.filter(
         Booking.parking_space_id.in_(space_ids),
-        Booking.status == 'ACTIVE'
+        Booking.status.in_(('ACTIVE', 'OVERTIME'))
     ).all()
 
     # Analytics summary
@@ -132,6 +141,24 @@ def add_space():
             op_start = time(6, 0)
             op_end = time(22, 0)
 
+        if op_end <= op_start:
+            flash('Operating end time must be after start time.', 'warning')
+            return render_template('owner/space_form.html', space=None, title='Add Parking Space')
+        if price_per_hour is None or price_per_hour <= 0:
+            flash('Price per hour must be greater than zero.', 'warning')
+            return render_template('owner/space_form.html', space=None, title='Add Parking Space')
+        if price_per_day is not None and price_per_day < 0:
+            flash('Price per day cannot be negative.', 'warning')
+            return render_template('owner/space_form.html', space=None, title='Add Parking Space')
+        if latitude is None or longitude is None:
+            flash('Please provide valid Latitude and Longitude coordinates (or click the map to drop a pin).', 'warning')
+            return render_template('owner/space_form.html', space=None, title='Add Parking Space')
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            flash('Invalid GPS coordinates: Latitude must be -90 to 90 and Longitude -180 to 180.', 'warning')
+            return render_template('owner/space_form.html', space=None, title='Add Parking Space')
+        lat_val = latitude
+        lng_val = longitude
+
         space = ParkingSpace(
             owner_id=session['user_id'],
             title=title,
@@ -159,6 +186,15 @@ def add_space():
         )
 
         db.session.add(space)
+        db.session.flush()
+
+        from app.services.notification_service import notify_admins
+        owner_user = db.session.get(User, session['user_id'])
+        notify_admins(
+            title="New Parking Space Listed",
+            message=f"{owner_user.name if owner_user else 'An owner'} listed '{space.title}' in {space.locality} ({space.total_slots} slot(s), ₹{space.price_per_hour}/hr).",
+            link="/admin/spaces"
+        )
         db.session.commit()
 
         log_audit_event(
@@ -191,9 +227,12 @@ def edit_space(space_id):
         
         lat = request.form.get('latitude', type=float)
         lng = request.form.get('longitude', type=float)
-        if lat and lng:
-            space.latitude = Decimal(str(lat))
-            space.longitude = Decimal(str(lng))
+        if lat is not None and lng is not None:
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                flash('Invalid GPS coordinates: Latitude must be -90 to 90 and Longitude -180 to 180.', 'warning')
+                return render_template('owner/space_form.html', space=space, title='Edit Parking Space')
+            space.latitude = Decimal(str(round(lat, 8)))
+            space.longitude = Decimal(str(round(lng, 8)))
             
         space.parking_type = request.form.get('parking_type', space.parking_type)
         
@@ -270,6 +309,7 @@ def toggle_space_status(space_id):
 def booking_requests():
     """View and manage booking requests across owner spaces."""
     auto_cancel_no_shows()
+    detect_and_process_overtime()
     owner_id = session['user_id']
     spaces = ParkingSpace.query.filter_by(owner_id=owner_id).all()
     space_ids = [s.id for s in spaces]
@@ -278,19 +318,49 @@ def booking_requests():
         Booking.parking_space_id.in_(space_ids)
     ).order_by(Booking.created_at.desc()).all()
 
+    parent_bookings = ParentBooking.query.filter(
+        ParentBooking.parking_space_id.in_(space_ids),
+        ParentBooking.selected_dates_count > 1
+    ).order_by(ParentBooking.created_at.desc()).all()
+
     pending_bookings = [b for b in bookings if b.status == 'PENDING']
-    approved_bookings = [b for b in bookings if b.status == 'APPROVED']
-    active_bookings = [b for b in bookings if b.status == 'ACTIVE']
-    completed_bookings = [b for b in bookings if b.status == 'COMPLETED']
-    history_bookings = [b for b in bookings if b.status in ['COMPLETED', 'CANCELLED', 'REJECTED']]
+    approved_bookings = [b for b in bookings if b.status in ('APPROVED', 'UPCOMING')]
+    active_bookings = [b for b in bookings if b.status in ('ACTIVE', 'OVERTIME')]
+    overtime_bookings = [b for b in bookings if b.status == 'OVERTIME']
+    fine_pending_bookings = [b for b in bookings if b.status == 'FINE_PENDING']
+    history_bookings = [b for b in bookings if b.status in ('COMPLETED', 'FINE_PENDING', 'FINE_PAID', 'CANCELLED', 'REJECTED')]
 
     return render_template(
         'owner/booking_requests.html',
+        parent_bookings=parent_bookings,
         pending_bookings=pending_bookings,
         approved_bookings=approved_bookings,
         active_bookings=active_bookings,
+        overtime_bookings=overtime_bookings,
+        fine_pending_bookings=fine_pending_bookings,
         history_bookings=history_bookings
     )
+
+
+@owner_bp.route('/bookings/group/<int:parent_id>/approve', methods=['POST'])
+@login_required
+@approved_owner_required
+def approve_group_booking(parent_id):
+    """Approves all pending daily sessions in a multi-day parent booking."""
+    success, msg = approve_parent_booking(parent_id, session['user_id'], action='APPROVE')
+    flash(msg, 'success' if success else 'danger')
+    return redirect(url_for('owner.booking_requests'))
+
+
+@owner_bp.route('/bookings/group/<int:parent_id>/reject', methods=['POST'])
+@login_required
+@approved_owner_required
+def reject_group_booking(parent_id):
+    """Rejects all pending daily sessions in a multi-day parent booking."""
+    reason = request.form.get('reason', 'Space unavailable for requested dates')
+    success, msg = approve_parent_booking(parent_id, session['user_id'], action='REJECT', reason=reason)
+    flash(msg, 'info' if success else 'danger')
+    return redirect(url_for('owner.booking_requests'))
 
 
 @owner_bp.route('/bookings/<int:booking_id>/approve', methods=['POST'])
@@ -298,7 +368,9 @@ def booking_requests():
 @approved_owner_required
 def approve_booking(booking_id):
     """Approves a pending booking request."""
-    booking = Booking.query.get_or_404(booking_id)
+    booking = db.session.get(Booking, booking_id)
+    if not booking:
+        abort(404)
     if booking.parking_space.owner_id != session['user_id']:
         flash('Unauthorized action.', 'danger')
         return redirect(url_for('owner.booking_requests'))
@@ -317,7 +389,9 @@ def approve_booking(booking_id):
 @approved_owner_required
 def reject_booking(booking_id):
     """Rejects a pending booking request."""
-    booking = Booking.query.get_or_404(booking_id)
+    booking = db.session.get(Booking, booking_id)
+    if not booking:
+        abort(404)
     if booking.parking_space.owner_id != session['user_id']:
         flash('Unauthorized action.', 'danger')
         return redirect(url_for('owner.booking_requests'))
@@ -338,7 +412,9 @@ def reject_booking(booking_id):
 @approved_owner_required
 def release_no_show(booking_id):
     """Allows a property owner to manually release a bay if the driver failed to show within 30 minutes."""
-    booking = Booking.query.get_or_404(booking_id)
+    booking = db.session.get(Booking, booking_id)
+    if not booking:
+        abort(404)
     if booking.parking_space.owner_id != session['user_id'] and session.get('role') != 'ADMIN':
         flash('Unauthorized action.', 'danger')
         return redirect(url_for('owner.booking_requests'))
@@ -383,13 +459,47 @@ def scanner():
         else: # CHECK_OUT
             success, result_or_err = process_qr_check_out(token, session['user_id'])
             if success:
-                flash(f"Check-Out Complete! Total fee: ₹{result_or_err.total_price} (Booking Ref: {result_or_err.booking_reference})", 'success')
+                if result_or_err.status == 'FINE_PENDING':
+                    flash(
+                        f"Check-Out Complete! Overtime detected ({result_or_err.overtime_minutes}m). "
+                        f"Final fine pending payment: ₹{float(result_or_err.fine_amount):.2f} "
+                        f"(Booking Ref: {result_or_err.booking_reference})",
+                        'warning'
+                    )
+                else:
+                    flash(f"Check-Out Complete! Total fee: ₹{result_or_err.total_price} (Booking Ref: {result_or_err.booking_reference})", 'success')
             else:
                 flash(f"Check-Out Failed: {result_or_err}", 'danger')
 
         return redirect(url_for('owner.scanner'))
 
     return render_template('owner/scanner.html')
+
+
+@owner_bp.route('/notifications')
+@login_required
+@role_required('OWNER')
+def notifications():
+    """Dedicated Owner Notifications center."""
+    from app.models.notification import Notification
+    user_id = session['user_id']
+    target_user = db.session.get(User, user_id)
+    filter_mode = request.args.get('filter', 'all').lower()
+    q = Notification.query.filter_by(user_id=user_id)
+    if filter_mode == 'unread':
+        q = q.filter_by(is_read=False)
+    items = q.order_by(Notification.created_at.desc(), Notification.id.desc()).limit(100).all()
+    unread_count = Notification.query.filter_by(user_id=user_id, is_read=False).count()
+    return render_template(
+        'notifications.html',
+        target_user=target_user,
+        notifications=items,
+        unread_count=unread_count,
+        filter_mode=filter_mode,
+        role_scope='owner',
+        role_label='Owner',
+        current_endpoint='owner.notifications',
+    )
 
 
 @owner_bp.route('/revenue')

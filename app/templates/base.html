@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{% block title %}Community Parking System{% endblock %} — Smart Urban Parking</title>
     
     <!-- Bootstrap 5 CSS -->
@@ -56,43 +57,65 @@
 
                 <ul class="navbar-nav ms-auto align-items-center gap-2">
                     {% if current_user %}
-                        <!-- Notifications Dropdown -->
-                        <li class="nav-item dropdown me-2">
-                            <a class="nav-link position-relative text-white" href="#" data-bs-toggle="dropdown">
+                        <!-- Notifications Dropdown (Role-Scoped for Driver, Owner, Admin) -->
+                        {% set role_scope_val = active_role_scope or (current_user.role|lower) %}
+                        {% set notif_center_url = url_for('admin.notifications') if current_user.is_admin else (url_for('owner.notifications') if current_user.is_owner else url_for('driver.notifications')) %}
+                        <li class="nav-item dropdown me-2" id="notifDropdownRoot" data-role-scope="{{ role_scope_val }}">
+                            <a class="nav-link position-relative text-white" href="#" data-bs-toggle="dropdown" aria-label="Notifications">
                                 <i class="bi bi-bell-fill fs-5"></i>
-                                {% if unread_notifications > 0 %}
-                                    <span class="position-absolute top-1 start-100 translate-middle badge rounded-pill bg-danger">
-                                        {{ unread_notifications }}
-                                    </span>
-                                {% endif %}
+                                <span id="notifBadge" class="position-absolute top-1 start-100 translate-middle badge rounded-pill bg-danger {{ '' if unread_notifications > 0 else 'd-none' }}">
+                                    {{ unread_notifications }}
+                                </span>
                             </a>
-                            <ul class="dropdown-menu dropdown-menu-end shadow border-0 p-2" style="width: 300px; max-height: 360px; overflow-y: auto;">
-                                <li class="dropdown-header fw-bold text-dark d-flex justify-content-between align-items-center">
-                                    <span>Notifications</span>
-                                    {% if unread_notifications > 0 %}
-                                        <span class="badge bg-primary rounded-pill">{{ unread_notifications }} new</span>
-                                    {% endif %}
+                            <ul class="dropdown-menu dropdown-menu-end shadow border-0 p-2" style="width: 340px; max-height: 430px; overflow-y: auto;">
+                                <li class="dropdown-header fw-bold text-dark d-flex justify-content-between align-items-center gap-2 px-2">
+                                    <span>{{ current_user.role|title }} Notifications</span>
+                                    <span id="notifNewChip" class="badge bg-primary rounded-pill {{ '' if unread_notifications > 0 else 'd-none' }}">{{ unread_notifications }} new</span>
                                 </li>
-                                <li><hr class="dropdown-divider"></li>
-                                {% set notifs_list = recent_notifications if recent_notifications is defined and recent_notifications else (current_user.notifications[:5] if current_user.notifications else []) %}
+                                <li><hr class="dropdown-divider my-1"></li>
+                                <li class="p-0 m-0">
+                                <ul id="notifListContainer" class="list-unstyled mb-0">
+                                {% set notifs_list = recent_notifications if recent_notifications is defined and recent_notifications else (current_user.notifications[:8] if current_user.notifications else []) %}
                                 {% if notifs_list %}
                                     {% for notif in notifs_list %}
-                                        <li class="mb-2 p-2 rounded {{ 'bg-light' if not notif.is_read else '' }}">
-                                            <div class="d-flex justify-content-between">
+                                        <li class="mb-2 p-2 rounded border {{ 'bg-light border-primary-subtle' if not notif.is_read else 'border-transparent' }}">
+                                            <div class="d-flex justify-content-between align-items-start gap-2">
                                                 <strong class="small text-dark">{{ notif.title }}</strong>
-                                                <small class="text-muted" style="font-size: 0.75rem;" title="{{ notif.created_at|format_datetime }}">{{ notif.created_at|time_ago }}</small>
+                                                <small class="text-muted flex-shrink-0" style="font-size: 0.72rem;" title="{{ notif.created_at|format_datetime }}">{{ notif.created_at|time_ago }}</small>
                                             </div>
                                             <p class="small text-muted mb-1">{{ notif.message }}</p>
-                                            {% if not notif.is_read %}
-                                                <form action="{{ url_for('auth.mark_notification_read', notif_id=notif.id) }}" method="POST" class="d-inline">
-                                                    <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none" style="font-size: 0.75rem;">Mark as read</button>
-                                                </form>
-                                            {% endif %}
+                                            <div class="d-flex align-items-center gap-3">
+                                                {% if notif.link %}
+                                                    <a href="{{ url_for('auth.open_notification', notif_id=notif.id, scope=role_scope_val) }}" class="small fw-semibold text-primary text-decoration-none" style="font-size: 0.75rem;">
+                                                        Open <i class="bi bi-arrow-right"></i>
+                                                    </a>
+                                                {% endif %}
+                                                {% if not notif.is_read %}
+                                                    <form action="{{ url_for('auth.mark_notification_read', notif_id=notif.id) }}" method="POST" class="d-inline">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <input type="hidden" name="scope" value="{{ role_scope_val }}">
+                                                        <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" style="font-size: 0.75rem;">Mark as read</button>
+                                                    </form>
+                                                {% endif %}
+                                            </div>
                                         </li>
                                     {% endfor %}
                                 {% else %}
                                     <li class="text-center text-muted small py-3">No notifications yet</li>
                                 {% endif %}
+                                </ul>
+                                </li>
+                                <li><hr class="dropdown-divider my-1"></li>
+                                <li class="d-flex justify-content-between align-items-center px-2 py-1">
+                                    <a href="{{ notif_center_url }}" class="small fw-semibold text-decoration-none">View All</a>
+                                    {% if unread_notifications > 0 %}
+                                        <form action="{{ url_for('auth.mark_all_notifications_read') }}" method="POST" class="d-inline">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="scope" value="{{ role_scope_val }}">
+                                            <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none text-success fw-semibold" style="font-size: 0.75rem;">Mark all read</button>
+                                        </form>
+                                    {% endif %}
+                                </li>
                             </ul>
                         </li>
 
@@ -112,8 +135,9 @@
                         {% else %}
                             {% if active_stay %}
                                 <li class="nav-item">
-                                    <a class="nav-link text-dark bg-warning px-3 py-1 rounded-pill fw-bold shadow-sm" href="{{ url_for('driver.scanner', mode='exit') }}">
-                                        <i class="bi bi-box-arrow-right me-1"></i> Scan to Exit (Bay #{{ active_stay.parking_space_id }})
+                                    <a class="nav-link {{ 'text-white bg-danger' if active_stay.status == 'OVERTIME' else 'text-dark bg-warning' }} px-3 py-1 rounded-pill fw-bold shadow-sm" href="{{ url_for('driver.scanner', mode='exit') }}">
+                                        <i class="bi bi-box-arrow-right me-1"></i>
+                                        {{ 'Overtime — Exit Now' if active_stay.status == 'OVERTIME' else 'Scan to Exit' }} (Bay #{{ active_stay.parking_space_id }})
                                     </a>
                                 </li>
                             {% else %}

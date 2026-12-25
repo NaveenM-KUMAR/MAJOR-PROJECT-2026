@@ -268,24 +268,36 @@ def seed_database(target_app=None):
             check_out_time=datetime.combine(today - timedelta(days=1), time(11, 55))
         )
 
-        # Active checked-in booking today
+        # Active checked-in booking (anchored relative to current time so it stays ACTIVE cleanly)
+        now_dt = utcnow()
+        if 8 <= now_dt.hour <= 19:
+            active_date = today
+            active_start = time(max(8, now_dt.hour - 1), 0)
+            active_end = time(min(23, now_dt.hour + 3), 0)
+            active_checkin = datetime.combine(active_date, active_start) + timedelta(minutes=5)
+        else:
+            active_date = today + timedelta(days=1)
+            active_start = time(10, 0)
+            active_end = time(15, 0)
+            active_checkin = now_dt
+
         b_active = Booking(
             booking_reference="CPS-2026-B81A04",
             user_id=driver1.id,
             parking_space_id=space3.id,
-            booking_date=today,
-            start_time=time(14, 0),
-            end_time=time(19, 0),
-            duration_hours=Decimal('5.00'),
+            booking_date=active_date,
+            start_time=active_start,
+            end_time=active_end,
+            duration_hours=Decimal(str(max(1, active_end.hour - active_start.hour))),
             vehicle_type="Car",
             vehicle_plate="KA01MJ4521",
-            total_price=Decimal('250.00'),
+            total_price=Decimal(str(max(1, active_end.hour - active_start.hour) * 50)),
             status="ACTIVE",
             qr_token="CPS-QR-ACTIVE001",
-            check_in_time=datetime.combine(today, time(14, 5))
+            check_in_time=active_checkin
         )
 
-        # Upcoming approved booking
+        # Upcoming approved booking (tomorrow so it won't auto-cancel immediately)
         b_upcoming = Booking(
             booking_reference="CPS-2026-B81A05",
             user_id=driver2.id,

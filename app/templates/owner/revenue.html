@@ -21,14 +21,14 @@
             <div class="card p-3 border-0 shadow-sm kpi-card kpi-success">
                 <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Total Realized Revenue</small>
                 <div class="fs-4 fw-extrabold text-success">{{ analytics.total_revenue|currency }}</div>
-                <small class="text-muted">{{ analytics.completed_bookings }} completed bookings</small>
+                <small class="text-muted">Base: {{ analytics.base_booking_revenue|currency }} &bull; Fines: {{ analytics.fine_revenue_collected|currency }}</small>
             </div>
         </div>
         <div class="col-sm-6 col-lg-3">
-            <div class="card p-3 border-0 shadow-sm kpi-card">
-                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Average Booking Value</small>
-                <div class="fs-4 fw-extrabold text-primary">₹{{ analytics.average_order_value }}</div>
-                <small class="text-muted">Per completed reservation</small>
+            <div class="card p-3 border-0 shadow-sm kpi-card kpi-danger">
+                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.72rem;">Overtime Fines Collected</small>
+                <div class="fs-4 fw-extrabold text-danger">{{ analytics.fine_revenue_collected|currency }}</div>
+                <small class="text-muted">Pending: {{ analytics.fine_revenue_pending|currency }} ({{ analytics.overtime_bookings }} active OT)</small>
             </div>
         </div>
         <div class="col-sm-6 col-lg-3">
@@ -75,7 +75,9 @@
                         <th>Capacity</th>
                         <th>Bookings Handled</th>
                         <th>Average Rating</th>
-                        <th>Gross Revenue</th>
+                        <th>Base Revenue</th>
+                        <th>Fines Collected</th>
+                        <th>Total Realized</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -87,12 +89,14 @@
                                 <td>{{ sp.slots }} slot(s)</td>
                                 <td>{{ sp.bookings_count }}</td>
                                 <td><span class="badge bg-light text-dark border"><i class="bi bi-star-fill text-warning me-1"></i>{{ sp.rating }}</span></td>
-                                <td class="text-success fw-bold">{{ sp.revenue|currency }}</td>
+                                <td class="text-primary fw-semibold">{{ sp.revenue|currency }}</td>
+                                <td class="text-danger fw-semibold">{{ sp.fine_revenue|currency }}</td>
+                                <td class="text-success fw-bold">{{ (sp.revenue + sp.fine_revenue)|currency }}</td>
                             </tr>
                         {% endfor %}
                     {% else %}
                         <tr>
-                            <td colspan="6" class="text-center py-4 text-muted">No space performance data yet.</td>
+                            <td colspan="8" class="text-center py-4 text-muted">No space performance data yet.</td>
                         </tr>
                     {% endif %}
                 </tbody>

@@ -115,7 +115,7 @@
                                                 <button type="button" class="btn btn-outline-success btn-sm rounded-pill px-2" onclick="if(window.focusSpaceMarker) window.focusSpaceMarker({{ space.id }})" title="Highlight on Map">
                                                     <i class="bi bi-geo-alt-fill me-1"></i> Pin
                                                 </button>
-                                                <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-2" onclick="startTurnByTurnNavigation({{ space.latitude }}, {{ space.longitude }}, '{{ space.title|replace("'", "\\'") }}')" title="Start Real-Time GPS Navigation">
+                                                <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-2" onclick='startTurnByTurnNavigation({{ space.latitude|float }}, {{ space.longitude|float }}, {{ space.title|tojson }}, {{ space.id }})' title="Start Real-Time GPS Navigation">
                                                     <i class="bi bi-cursor-fill me-1"></i> Track GPS
                                                 </button>
                                                 <a href="https://www.google.com/maps/dir/?api=1&destination={{ space.latitude }},{{ space.longitude }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm rounded-pill px-2" title="Navigate in Google Maps">
@@ -173,10 +173,11 @@ document.addEventListener('DOMContentLoaded', () => {
         {% endfor %}
     ];
 
-    const centerLat = {{ user_lat or (spaces[0].latitude if spaces else 12.9716) }};
-    const centerLng = {{ user_lng or (spaces[0].longitude if spaces else 77.5946) }};
+    const hasExplicitCoords = {{ 'true' if (user_lat is not none and user_lng is not none) else 'false' }};
+    const centerLat = {{ user_lat if user_lat is not none else (spaces[0].latitude if spaces else 12.9716) }};
+    const centerLng = {{ user_lng if user_lng is not none else (spaces[0].longitude if spaces else 77.5946) }};
 
-    initSearchMap('searchMap', spacesData, centerLat, centerLng);
+    initSearchMap('searchMap', spacesData, centerLat, centerLng, hasExplicitCoords);
 });
 </script>
 {% endblock %}

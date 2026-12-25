@@ -241,10 +241,24 @@ def edit_space(space_id):
             space.vehicle_types = ", ".join(v_types)
             
         space.total_slots = max(1, request.form.get('total_slots', type=int, default=space.total_slots))
-        space.price_per_hour = Decimal(str(request.form.get('price_per_hour', float(space.price_per_hour))))
+        new_hourly = request.form.get('price_per_hour', type=float)
+        if new_hourly is None or new_hourly <= 0:
+            flash('Hourly price must be greater than ₹0.', 'warning')
+            return render_template('owner/space_form.html', space=space, title='Edit Parking Space')
+        space.price_per_hour = Decimal(str(new_hourly))
         
-        price_day = request.form.get('price_per_day', type=float)
-        space.price_per_day = Decimal(str(price_day)) if price_day else None
+        price_day_raw = (request.form.get('price_per_day') or '').strip()
+        if price_day_raw:
+            try:
+                price_day_val = float(price_day_raw)
+                if price_day_val <= 0:
+                    raise ValueError()
+                space.price_per_day = Decimal(str(price_day_val))
+            except ValueError:
+                flash('Daily rate must be a positive amount (or leave blank).', 'warning')
+                return render_template('owner/space_form.html', space=space, title='Edit Parking Space')
+        else:
+            space.price_per_day = None
         
         space.rules = request.form.get('rules', space.rules).strip()
         
@@ -256,14 +270,19 @@ def edit_space(space_id):
         op_end_str = request.form.get('operating_end')
         if op_start_str and op_end_str:
             try:
-                space.operating_start = datetime.strptime(op_start_str, '%H:%M').time()
-                space.operating_end = datetime.strptime(op_end_str, '%H:%M').time()
+                parsed_start = datetime.strptime(op_start_str, '%H:%M').time()
+                parsed_end = datetime.strptime(op_end_str, '%H:%M').time()
             except ValueError:
-                pass
+                flash('Invalid operating hours format.', 'warning')
+                return render_template('owner/space_form.html', space=space, title='Edit Parking Space')
+            if parsed_start >= parsed_end:
+                flash('Operating end time must be after start time.', 'warning')
+                return render_template('owner/space_form.html', space=space, title='Edit Parking Space')
+            space.operating_start = parsed_start
+            space.operating_end = parsed_end
 
         amenities = request.form.getlist('amenities')
-        if amenities:
-            space.amenities = ", ".join(amenities)
+        space.amenities = ", ".join(amenities)
 
         image_file = request.files.get('image')
         if image_file and image_file.filename:
@@ -273,7 +292,7 @@ def edit_space(space_id):
                 flash(f"Image upload warning: {e}", 'warning')
 
         new_upi = request.form.get('upi_id', '').strip()
-        space.upi_id = new_upi or space.upi_id or None
+        space.upi_id = new_upi if new_upi else None
 
         upi_qr_file = request.files.get('upi_qr_image')
         if upi_qr_file and upi_qr_file.filename:

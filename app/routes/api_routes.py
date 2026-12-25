@@ -1,5 +1,6 @@
 from datetime import datetime
-from flask import Blueprint, request, jsonify, session
+import json
+from flask import Blueprint, request, jsonify, session, current_app
 from app import db
 from app.models.parking import ParkingSpace
 from app.models.booking import Booking
@@ -22,6 +23,12 @@ from app.services.payment_service import (
     initiate_payment_intent,
     generate_upi_payment_details,
     resolve_space_payee,
+    is_razorpay_enabled,
+    is_razorpay_test_mode,
+    create_razorpay_order,
+    to_paise,
+    _method_key,
+    _merge_meta,
 )
 from app.services.prediction_service import predict_parking_availability
 from app.services.analytics_service import get_owner_revenue_analytics, get_admin_system_analytics
@@ -161,12 +168,50 @@ def api_initiate_payment():
             provider=provider,
             note_prefix="Overtime Fine"
         )
+        rzp_payload = None
+        if is_razorpay_enabled():
+            rzp_ok, order_or_err = create_razorpay_order(
+                amount_inr=txn_or_err.amount,
+                receipt=txn_or_err.transaction_reference,
+                notes={
+                    'purpose': 'OVERTIME_FINE',
+                    'booking_ref': booking.booking_reference,
+                    'user_id': user_id,
+                }
+            )
+            if not rzp_ok:
+                txn_or_err.status = 'FAILED'
+                txn_or_err.failure_reason = str(order_or_err)[:255]
+                db.session.commit()
+                return jsonify({'success': False, 'message': order_or_err}), 502
+            _merge_meta(txn_or_err, {
+                'razorpay_order_id': order_or_err['id'],
+                'razorpay_amount_paise': int(order_or_err['amount']),
+            })
+            txn_or_err.payment_method = 'Razorpay (UPI / Card / NetBanking)'
+            db.session.commit()
+            rzp_payload = {
+                'enabled': True,
+                'key_id': current_app.config['RAZORPAY_KEY_ID'],
+                'order_id': order_or_err['id'],
+                'amount': int(order_or_err['amount']),
+                'currency': 'INR',
+                'name': 'Community Parking System',
+                'description': f"Overtime Fine - {booking.booking_reference}",
+                'is_test_mode': is_razorpay_test_mode(),
+                'prefill': {
+                    'name': actor.name or '',
+                    'email': actor.email or '',
+                    'contact': actor.phone or '',
+                },
+            }
         return jsonify({
             'success': True,
             'idempotency_key': txn_or_err.idempotency_key,
             'transaction_reference': txn_or_err.transaction_reference,
             'amount': float(txn_or_err.amount),
             'upi': upi,
+            'razorpay': rzp_payload,
         })
 
     # Booking payment intent
@@ -209,6 +254,44 @@ def api_initiate_payment():
         payee_name=payee_name,
         provider=provider
     )
+    rzp_payload = None
+    if is_razorpay_enabled() and _method_key(payment_method) != 'CASH':
+        rzp_ok, order_or_err = create_razorpay_order(
+            amount_inr=txn_or_err.amount,
+            receipt=txn_or_err.transaction_reference,
+            notes={
+                'purpose': 'BOOKING',
+                'space_id': space_id,
+                'user_id': user_id,
+                'days': len(validation['sessions']),
+            }
+        )
+        if not rzp_ok:
+            txn_or_err.status = 'FAILED'
+            txn_or_err.failure_reason = str(order_or_err)[:255]
+            db.session.commit()
+            return jsonify({'success': False, 'message': order_or_err}), 502
+        _merge_meta(txn_or_err, {
+            'razorpay_order_id': order_or_err['id'],
+            'razorpay_amount_paise': int(order_or_err['amount']),
+        })
+        txn_or_err.payment_method = 'Razorpay (UPI / Card / NetBanking)'
+        db.session.commit()
+        rzp_payload = {
+            'enabled': True,
+            'key_id': current_app.config['RAZORPAY_KEY_ID'],
+            'order_id': order_or_err['id'],
+            'amount': int(order_or_err['amount']),
+            'currency': 'INR',
+            'name': 'Community Parking System',
+            'description': f"{space.title[:60]} ({len(validation['sessions'])} day(s))" if space else 'Parking Reservation',
+            'is_test_mode': is_razorpay_test_mode(),
+            'prefill': {
+                'name': actor.name or '',
+                'email': actor.email or '',
+                'contact': actor.phone or '',
+            },
+        }
     return jsonify({
         'success': True,
         'idempotency_key': txn_or_err.idempotency_key,
@@ -216,6 +299,7 @@ def api_initiate_payment():
         'amount': float(txn_or_err.amount),
         'reserved_slot_number': validation['reserved_slot_number'],
         'upi': upi,
+        'razorpay': rzp_payload,
     })
 
 

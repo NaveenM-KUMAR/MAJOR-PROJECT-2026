@@ -118,6 +118,10 @@
                             <label class="form-label small fw-semibold">Cap (₹)</label>
                             <input type="number" step="1" min="0" name="max_fine_cap" class="form-control" placeholder="Optional">
                         </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Update Alert Interval (min)</label>
+                            <input type="number" min="1" max="1440" name="notification_interval_minutes" class="form-control" value="{{ global_config.notification_interval_minutes }}" required>
+                        </div>
                     </div>
 
                     <button type="submit" class="btn btn-success rounded-pill px-4 fw-bold mt-4">

@@ -189,6 +189,9 @@ def test_simultaneous_reservation_race_condition_only_one_wins(tmp_path):
     class ConcCfg(cfg_mod.Config):
         TESTING = True
         SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_file}"
+        PAYMENT_PROVIDER = 'local'
+        RAZORPAY_KEY_ID = ''
+        RAZORPAY_KEY_SECRET = ''
 
     cfg_mod.config_dict['_conc_test'] = ConcCfg
     conc_app = create_app('_conc_test')

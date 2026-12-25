@@ -332,6 +332,14 @@ def validate_multi_day_sessions(
             session_errors.append(
                 f"Outside operating hours ({space.operating_start.strftime('%H:%M')}–{space.operating_end.strftime('%H:%M')})."
             )
+        elif not allow_past_dates and b_date == today:
+            now_dt = utcnow()
+            end_dt = datetime.combine(b_date, e_time)
+            grace_cutoff = datetime.combine(b_date, s_time) + timedelta(minutes=30)
+            if end_dt <= now_dt:
+                session_errors.append('Selected time window has already ended today. Choose a later time or tomorrow.')
+            elif now_dt >= grace_cutoff:
+                session_errors.append('Selected start time is too far in the past (would immediately expire as a no-show). Choose an upcoming start time.')
         if not _is_day_available(space, b_date):
             session_errors.append(f"Closed on {b_date.strftime('%A')}.")
 
@@ -461,6 +469,9 @@ def create_multi_day_booking(
     simulated_outcome='SUCCESS',
     allow_past_dates=False,
     force_pay_on_arrival=False,
+    razorpay_order_id=None,
+    razorpay_payment_id=None,
+    razorpay_signature=None,
 ):
     """
     Atomically creates a multi-day (1..7 dates) booking with:
@@ -536,6 +547,9 @@ def create_multi_day_booking(
             },
             commit=False,
             parking_space_id=parking_space_id,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=razorpay_payment_id,
+            razorpay_signature=razorpay_signature,
         )
         if not pay_ok:
             if failed_txn is not None:

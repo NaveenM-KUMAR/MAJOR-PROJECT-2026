@@ -8,7 +8,7 @@
  * - Renders actual road-following polyline + turn-by-turn steps (no fake straight-line routes).
  */
 
-window.CPS_NAV_DEBUG = true; // Temporary debugging logs (set false to silence)
+window.CPS_NAV_DEBUG = false; // Set true in browser console to inspect GPS/OSRM routing logs
 window.currentUserCoords = null;
 window.activeSourceMarker = null;
 window.activeRouteLayers = null;

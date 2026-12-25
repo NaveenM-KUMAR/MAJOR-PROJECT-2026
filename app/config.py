@@ -118,6 +118,11 @@ class Config:
     # Never allow client-submitted simulated payment failure/success toggles outside testing
     ALLOW_SIMULATED_PAYMENT_OUTCOME = False
 
+    # Payment gateway settings ('local' | 'razorpay')
+    PAYMENT_PROVIDER = (os.environ.get('PAYMENT_PROVIDER') or 'local').strip().lower()
+    RAZORPAY_KEY_ID = (os.environ.get('RAZORPAY_KEY_ID') or '').strip()
+    RAZORPAY_KEY_SECRET = (os.environ.get('RAZORPAY_KEY_SECRET') or '').strip()
+
     # Uploads settings
     UPLOAD_FOLDER = os.path.join(BASE_DIR, 'app', 'static', 'uploads')
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', 16 * 1024 * 1024))
@@ -155,6 +160,9 @@ class TestingConfig(Config):
     SECRET_KEY = 'test-secret-key'
     ALLOW_SIMULATED_PAYMENT_OUTCOME = True
     ALLOW_DEMO_ADMIN_SHORTCUT = True
+    PAYMENT_PROVIDER = 'local'
+    RAZORPAY_KEY_ID = ''
+    RAZORPAY_KEY_SECRET = ''
 
 
 class ProductionConfig(Config):

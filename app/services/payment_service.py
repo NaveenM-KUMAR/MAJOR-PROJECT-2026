@@ -6,13 +6,17 @@ server-side payment verification, idempotency, and duplicate-payment prevention.
 Zero external fees, zero registration required, zero Supabase usage.
 """
 import io
+import hmac
+import hashlib
 import json
+import logging
 import re
 import uuid
 import base64
 import qrcode
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
+from flask import current_app
 from sqlalchemy.exc import IntegrityError
 from app import db
 from app.models.payment import PaymentTransaction
@@ -23,10 +27,13 @@ from app.services.notification_service import notify_admins
 from app.services.audit_service import log_audit_event
 from app.utils.timezone import utcnow
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_PAYEE_VPA = "communityparking@cps"
 DEFAULT_PAYEE_NAME = "Community Parking System"
 
 VALID_PAYMENT_METHODS = (
+    'Razorpay (UPI / Card / NetBanking)',
     'UPI / Google Pay',
     'UPI / Online',
     'PhonePe',
@@ -38,10 +45,13 @@ VALID_PAYMENT_METHODS = (
 )
 
 UTR_PATTERN = re.compile(r'^[A-Z0-9\-]{6,40}$')
+RAZORPAY_ID_PATTERN = re.compile(r'^(order|pay)_[A-Za-z0-9]{8,30}$')
 
 
 def _method_key(payment_method):
     method_str = (payment_method or 'UPI / Google Pay').lower()
+    if 'razorpay' in method_str:
+        return 'RAZORPAY'
     if 'card' in method_str:
         return 'CARD'
     if 'net' in method_str or 'bank' in method_str:
@@ -49,6 +59,161 @@ def _method_key(payment_method):
     if 'cash' in method_str or 'arrival' in method_str or 'gate' in method_str:
         return 'CASH'
     return 'UPI'
+
+
+def is_razorpay_enabled():
+    """Returns True only when PAYMENT_PROVIDER=razorpay and both API keys are configured."""
+    try:
+        provider = (current_app.config.get('PAYMENT_PROVIDER') or 'local').strip().lower()
+        key_id = (current_app.config.get('RAZORPAY_KEY_ID') or '').strip()
+        key_secret = (current_app.config.get('RAZORPAY_KEY_SECRET') or '').strip()
+    except RuntimeError:
+        return False
+    return provider == 'razorpay' and bool(key_id) and bool(key_secret)
+
+
+def is_razorpay_test_mode():
+    try:
+        key_id = (current_app.config.get('RAZORPAY_KEY_ID') or '').strip()
+    except RuntimeError:
+        return False
+    return key_id.startswith('rzp_test_')
+
+
+def get_razorpay_client():
+    """Creates a Razorpay SDK client from Flask config (never logs or leaks secret)."""
+    import razorpay
+    key_id = (current_app.config.get('RAZORPAY_KEY_ID') or '').strip()
+    key_secret = (current_app.config.get('RAZORPAY_KEY_SECRET') or '').strip()
+    if not key_id or not key_secret:
+        raise RuntimeError("Razorpay API keys are not configured.")
+    return razorpay.Client(auth=(key_id, key_secret))
+
+
+def to_paise(amount_inr):
+    """Converts a Rupee Decimal/float amount to integer paise cleanly."""
+    dec_amt = Decimal(str(amount_inr)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    return int((dec_amt * 100).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def create_razorpay_order(amount_inr, receipt, notes=None):
+    """
+    Creates a real Razorpay Order via Razorpay Orders API (Test or Live based on key prefix).
+    Returns: (True, order_dict) or (False, error_message)
+    """
+    amount_paise = to_paise(amount_inr)
+    if amount_paise < 100:
+        return False, "Razorpay requires a minimum payment amount of ₹1.00."
+    clean_notes = {str(k)[:40]: str(v)[:200] for k, v in (notes or {}).items() if v is not None}
+    payload = {
+        'amount': amount_paise,
+        'currency': 'INR',
+        'receipt': str(receipt)[:40],
+        'notes': clean_notes,
+    }
+    try:
+        client = get_razorpay_client()
+        order = client.order.create(data=payload)
+        if not order or not order.get('id'):
+            return False, "Razorpay did not return a valid order ID."
+        return True, order
+    except Exception as exc:
+        logger.error("[RAZORPAY] Order creation failed: %s: %s", type(exc).__name__, exc)
+        return False, f"Could not create Razorpay order ({type(exc).__name__}: {exc}). Check internet connectivity and Razorpay API keys."
+
+
+def verify_razorpay_signature(order_id, payment_id, signature):
+    """
+    Verifies Razorpay's HMAC-SHA256 payment signature in constant time.
+    Formula: HMAC_SHA256(key_secret, f"{order_id}|{payment_id}")
+    """
+    oid = (order_id or '').strip()
+    pid = (payment_id or '').strip()
+    sig = (signature or '').strip()
+    if not oid or not pid or not sig:
+        return False, "Missing Razorpay payment verification parameters."
+    if not RAZORPAY_ID_PATTERN.match(oid) or not oid.startswith('order_'):
+        return False, "Invalid Razorpay order ID format."
+    if not RAZORPAY_ID_PATTERN.match(pid) or not pid.startswith('pay_'):
+        return False, "Invalid Razorpay payment ID format."
+
+    key_secret = (current_app.config.get('RAZORPAY_KEY_SECRET') or '').strip()
+    if not key_secret:
+        return False, "Razorpay secret key is not configured on the server."
+
+    msg = f"{oid}|{pid}".encode('utf-8')
+    expected = hmac.new(key_secret.encode('utf-8'), msg, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        return False, "Razorpay payment signature verification failed."
+    return True, None
+
+
+def verify_razorpay_payment_with_api(order_id, payment_id, expected_amount_paise):
+    """
+    Double-checks the payment directly against Razorpay's server API to confirm
+    order_id, currency, exact amount (paise), and authorized/captured status.
+    """
+    try:
+        client = get_razorpay_client()
+        payment = client.payment.fetch(payment_id)
+    except Exception as exc:
+        logger.error("[RAZORPAY] Payment fetch failed for %s: %s: %s", payment_id, type(exc).__name__, exc)
+        return False, f"Could not verify payment with Razorpay API ({type(exc).__name__})."
+
+    if not payment or payment.get('order_id') != order_id:
+        return False, "Razorpay payment does not belong to this order."
+    if str(payment.get('currency', '')).upper() != 'INR':
+        return False, "Invalid Razorpay payment currency."
+    if int(payment.get('amount', -1)) != int(expected_amount_paise):
+        return False, "Razorpay payment amount mismatch."
+    if payment.get('status') not in ('authorized', 'captured'):
+        return False, f"Razorpay payment status is '{payment.get('status')}' (not completed)."
+    return True, payment
+
+
+def _load_meta(txn):
+    if not txn or not txn.metadata_json:
+        return {}
+    try:
+        parsed = json.loads(txn.metadata_json)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _merge_meta(txn, extra):
+    merged = _load_meta(txn)
+    if extra:
+        merged.update(extra)
+    txn.metadata_json = json.dumps(merged)
+
+
+def _validate_razorpay_settlement(txn, dec_amount, razorpay_order_id, razorpay_payment_id, razorpay_signature):
+    """
+    Full server-side Razorpay verification bound to the server-issued order in PaymentTransaction.
+    Returns: (True, rzp_payment_dict_or_none) or (False, error_message)
+    """
+    meta = _load_meta(txn)
+    expected_order_id = meta.get('razorpay_order_id')
+    if not expected_order_id:
+        return False, "Missing server-issued Razorpay order. Please retry payment from checkout."
+    if (razorpay_order_id or '').strip() != expected_order_id:
+        return False, "Razorpay order ID does not match the initiated payment session."
+
+    expected_paise = to_paise(dec_amount)
+    stored_paise = meta.get('razorpay_amount_paise')
+    if stored_paise is not None and int(stored_paise) != expected_paise:
+        return False, "Booking amount changed after Razorpay order was created. Please retry checkout."
+
+    sig_ok, sig_err = verify_razorpay_signature(razorpay_order_id, razorpay_payment_id, razorpay_signature)
+    if not sig_ok:
+        return False, sig_err
+
+    api_ok, api_res = verify_razorpay_payment_with_api(razorpay_order_id, razorpay_payment_id, expected_paise)
+    if not api_ok:
+        return False, api_res
+
+    return True, api_res
 
 
 def generate_upi_payment_details(amount, booking_ref=None, payee_vpa=None, payee_name=None, provider=None, note_prefix="Parking Bay Reservation"):
@@ -124,6 +289,7 @@ def generate_transaction_id(method="UPI"):
         'UPI': 'UPI',
         'CARD': 'CARD',
         'NETBANKING': 'NB',
+        'RAZORPAY': 'RZP',
         'CASH': 'CASH',
         'FINE': 'FINE',
     }
@@ -140,9 +306,12 @@ def normalize_and_validate_utr(utr):
     """Validates optional external UTR/reference string. Returns (ok, normalized_or_error)."""
     if utr is None:
         return True, None
-    cleaned = str(utr).strip().upper()
-    if not cleaned:
+    raw = str(utr).strip()
+    if not raw:
         return True, None
+    if RAZORPAY_ID_PATTERN.match(raw) and raw.startswith('pay_'):
+        return True, raw
+    cleaned = raw.upper()
     if not UTR_PATTERN.match(cleaned):
         return False, "Invalid payment reference/UTR format. Use 6–40 alphanumeric characters or hyphens."
     return True, cleaned
@@ -250,12 +419,17 @@ def verify_booking_payment_server_side(
     simulated_outcome='SUCCESS',
     metadata=None,
     commit=False,
-    parking_space_id=None
+    parking_space_id=None,
+    razorpay_order_id=None,
+    razorpay_payment_id=None,
+    razorpay_signature=None,
 ):
     """
     Server-side payment verification for single-day & multi-day bookings.
     - Never trusts client-supplied amount or status.
     - Binds initiated payment tokens strictly to user_id, payment_purpose, and parking_space_id.
+    - When Razorpay mode is active (or transaction has a razorpay_order_id), strictly enforces
+      HMAC-SHA256 signature verification + Razorpay Orders/Payments API check.
     - Prevents duplicate payments via unique idempotency_key and external_utr.
     - Records FAILED attempts cleanly in payment_transactions without creating bookings.
     Returns: (success: bool, result_txn_or_error, failed_txn_or_none)
@@ -271,6 +445,13 @@ def verify_booking_payment_server_side(
     utr_ok, clean_utr = normalize_and_validate_utr(external_utr)
     if not utr_ok:
         return False, clean_utr, None
+
+    rzp_pid = (razorpay_payment_id or '').strip() or None
+    if rzp_pid:
+        rzp_ok, rzp_clean = normalize_and_validate_utr(rzp_pid)
+        if not rzp_ok:
+            return False, rzp_clean, None
+        clean_utr = rzp_clean
 
     try:
         dec_amount = Decimal(str(expected_amount)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
@@ -289,10 +470,7 @@ def verify_booking_payment_server_side(
         if existing_txn.payment_purpose != 'BOOKING':
             return False, "Invalid payment session token for booking checkout.", None
         if parking_space_id is not None and existing_txn.metadata_json:
-            try:
-                existing_meta = json.loads(existing_txn.metadata_json)
-            except Exception:
-                existing_meta = {}
+            existing_meta = _load_meta(existing_txn)
             bound_space_id = existing_meta.get('parking_space_id')
             if bound_space_id is not None and int(bound_space_id) != int(parking_space_id):
                 return False, "Payment session token does not match the selected parking space.", None
@@ -305,7 +483,16 @@ def verify_booking_payment_server_side(
     else:
         txn = None
 
-    # Duplicate UTR check (blocks replay of the same banking transaction reference)
+    existing_meta = _load_meta(txn) if txn else {}
+    requires_razorpay = (method_key != 'CASH') and (
+        is_razorpay_enabled()
+        or bool(existing_meta.get('razorpay_order_id'))
+        or bool(razorpay_order_id)
+        or bool(razorpay_payment_id)
+        or bool(razorpay_signature)
+    )
+
+    # Duplicate UTR / Razorpay payment ID check
     if clean_utr:
         dup_utr = PaymentTransaction.query.filter(PaymentTransaction.external_utr == clean_utr).first()
         if dup_utr and (not txn or dup_utr.id != txn.id):
@@ -343,12 +530,41 @@ def verify_booking_payment_server_side(
         txn.payee_vpa = payee_vpa or txn.payee_vpa or DEFAULT_PAYEE_VPA
         if clean_utr:
             txn.external_utr = clean_utr
+            if RAZORPAY_ID_PATTERN.match(clean_utr) and clean_utr.startswith('pay_'):
+                txn.transaction_reference = clean_utr
         if metadata:
-            txn.metadata_json = json.dumps(metadata)
+            # Preserve server-issued Razorpay order metadata while merging booking context
+            _merge_meta(txn, metadata)
+
+    if requires_razorpay:
+        rzp_ok, rzp_res = _validate_razorpay_settlement(
+            txn=txn,
+            dec_amount=dec_amount,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=razorpay_payment_id,
+            razorpay_signature=razorpay_signature,
+        )
+        if not rzp_ok:
+            txn.status = 'FAILED'
+            txn.failure_reason = str(rzp_res)[:255]
+            try:
+                db.session.flush()
+                if commit:
+                    db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                return False, "Duplicate payment reference detected.", None
+            return False, rzp_res, txn
+        _merge_meta(txn, {
+            'razorpay_payment_id': rzp_pid,
+            'razorpay_method': rzp_res.get('method') if isinstance(rzp_res, dict) else None,
+            'razorpay_status': rzp_res.get('status') if isinstance(rzp_res, dict) else None,
+        })
+        txn.payment_method = f"Razorpay ({str(rzp_res.get('method', 'online')).upper()})" if isinstance(rzp_res, dict) else 'Razorpay (UPI / Card / NetBanking)'
 
     # Handle simulated payment gateway failure explicitly (for testing/error paths)
     outcome = (simulated_outcome or 'SUCCESS').strip().upper()
-    if outcome == 'FAILED' and method_key != 'CASH':
+    if outcome == 'FAILED' and method_key != 'CASH' and not requires_razorpay:
         txn.status = 'FAILED'
         txn.failure_reason = 'Payment gateway declined or verification failed.'
         try:
@@ -386,7 +602,10 @@ def verify_and_pay_overtime_fine(
     idempotency_key=None,
     external_utr=None,
     simulated_outcome='SUCCESS',
-    metadata=None
+    metadata=None,
+    razorpay_order_id=None,
+    razorpay_payment_id=None,
+    razorpay_signature=None,
 ):
     """
     Atomically verifies and settles an overtime fine for a single daily booking session.
@@ -408,6 +627,13 @@ def verify_and_pay_overtime_fine(
     utr_ok, clean_utr = normalize_and_validate_utr(external_utr)
     if not utr_ok:
         return False, clean_utr, 400
+
+    rzp_pid = (razorpay_payment_id or '').strip() or None
+    if rzp_pid:
+        rzp_ok, rzp_clean = normalize_and_validate_utr(rzp_pid)
+        if not rzp_ok:
+            return False, rzp_clean, 400
+        clean_utr = rzp_clean
 
     with _SPACE_TXN_LOCK:
         # Row-level locking on MySQL
@@ -485,7 +711,7 @@ def verify_and_pay_overtime_fine(
         txn = PaymentTransaction.query.filter_by(idempotency_key=final_idem_key).first() if idem_key else None
         if not txn:
             txn = PaymentTransaction(
-                transaction_reference=txn_ref,
+                transaction_reference=clean_utr if (clean_utr and RAZORPAY_ID_PATTERN.match(clean_utr) and clean_utr.startswith('pay_')) else txn_ref,
                 idempotency_key=final_idem_key,
                 user_id=user_id,
                 payment_purpose='OVERTIME_FINE',
@@ -506,9 +732,46 @@ def verify_and_pay_overtime_fine(
             txn.payment_method = method_str
             if clean_utr:
                 txn.external_utr = clean_utr
+                if RAZORPAY_ID_PATTERN.match(clean_utr) and clean_utr.startswith('pay_'):
+                    txn.transaction_reference = clean_utr
+            if metadata:
+                _merge_meta(txn, metadata)
+
+        fine_meta = _load_meta(txn)
+        requires_razorpay = (
+            is_razorpay_enabled()
+            or bool(fine_meta.get('razorpay_order_id'))
+            or bool(razorpay_order_id)
+            or bool(razorpay_payment_id)
+            or bool(razorpay_signature)
+        )
+        if requires_razorpay:
+            rzp_ok, rzp_res = _validate_razorpay_settlement(
+                txn=txn,
+                dec_amount=amount_due,
+                razorpay_order_id=razorpay_order_id,
+                razorpay_payment_id=razorpay_payment_id,
+                razorpay_signature=razorpay_signature,
+            )
+            if not rzp_ok:
+                txn.status = 'FAILED'
+                txn.failure_reason = str(rzp_res)[:255]
+                fine.fine_payment_status = 'FAILED'
+                try:
+                    db.session.commit()
+                except IntegrityError:
+                    db.session.rollback()
+                    return False, "Duplicate transaction reference detected.", 409
+                return False, rzp_res, 402
+            _merge_meta(txn, {
+                'razorpay_payment_id': rzp_pid,
+                'razorpay_method': rzp_res.get('method') if isinstance(rzp_res, dict) else None,
+                'razorpay_status': rzp_res.get('status') if isinstance(rzp_res, dict) else None,
+            })
+            txn.payment_method = f"Razorpay ({str(rzp_res.get('method', 'online')).upper()})" if isinstance(rzp_res, dict) else 'Razorpay (UPI / Card / NetBanking)'
 
         outcome = (simulated_outcome or 'SUCCESS').strip().upper()
-        if outcome == 'FAILED':
+        if outcome == 'FAILED' and not requires_razorpay:
             txn.status = 'FAILED'
             txn.failure_reason = 'Fine payment declined by gateway.'
             fine.fine_payment_status = 'FAILED'

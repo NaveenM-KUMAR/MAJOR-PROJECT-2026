@@ -31,6 +31,8 @@ from app.services.payment_service import (
     generate_idempotency_key,
     resolve_space_payee,
     verify_and_pay_overtime_fine,
+    is_razorpay_enabled,
+    is_razorpay_test_mode,
 )
 from app.services.prediction_service import predict_parking_availability
 from app.services.qr_service import generate_qr_base64
@@ -270,6 +272,8 @@ def book(space_id):
             is_emergency=is_emergency,
             upi_data=initial_upi,
             idempotency_key=form_idempotency_key,
+            razorpay_enabled=is_razorpay_enabled(),
+            razorpay_is_test_mode=is_razorpay_test_mode(),
             **extra
         )
 
@@ -279,6 +283,9 @@ def book(space_id):
         payment_method = request.form.get('payment_method', 'UPI / Google Pay')
         idempotency_key = (request.form.get('idempotency_key') or '').strip() or None
         external_utr = (request.form.get('external_utr') or request.form.get('payment_transaction_id') or '').strip() or None
+        razorpay_order_id = (request.form.get('razorpay_order_id') or '').strip() or None
+        razorpay_payment_id = (request.form.get('razorpay_payment_id') or '').strip() or None
+        razorpay_signature = (request.form.get('razorpay_signature') or '').strip() or None
         simulated_outcome = (
             (request.form.get('simulated_payment_outcome') or 'SUCCESS').strip().upper()
             if current_app.config.get('ALLOW_SIMULATED_PAYMENT_OUTCOME', False)
@@ -332,6 +339,9 @@ def book(space_id):
             idempotency_key=idempotency_key,
             external_utr=external_utr,
             simulated_outcome=simulated_outcome,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=razorpay_payment_id,
+            razorpay_signature=razorpay_signature,
         )
 
         if not success:
@@ -476,6 +486,9 @@ def pay_fine(booking_id):
         payment_method = request.form.get('payment_method', 'UPI / Google Pay')
         submitted_idem = (request.form.get('idempotency_key') or '').strip() or None
         external_utr = (request.form.get('external_utr') or '').strip() or None
+        razorpay_order_id = (request.form.get('razorpay_order_id') or '').strip() or None
+        razorpay_payment_id = (request.form.get('razorpay_payment_id') or '').strip() or None
+        razorpay_signature = (request.form.get('razorpay_signature') or '').strip() or None
         simulated_outcome = (
             (request.form.get('simulated_payment_outcome') or 'SUCCESS').strip().upper()
             if current_app.config.get('ALLOW_SIMULATED_PAYMENT_OUTCOME', False)
@@ -489,7 +502,10 @@ def pay_fine(booking_id):
             idempotency_key=submitted_idem,
             external_utr=external_utr,
             simulated_outcome=simulated_outcome,
-            metadata={'ip': request.remote_addr}
+            metadata={'ip': request.remote_addr},
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=razorpay_payment_id,
+            razorpay_signature=razorpay_signature,
         )
         if not ok:
             flash(f"Fine Payment Error: {res}", 'danger')
@@ -498,7 +514,9 @@ def pay_fine(booking_id):
                 booking=booking,
                 fine=fine,
                 upi_data=upi_data,
-                idempotency_key=generate_idempotency_key('FINE')
+                idempotency_key=generate_idempotency_key('FINE'),
+                razorpay_enabled=is_razorpay_enabled(),
+                razorpay_is_test_mode=is_razorpay_test_mode(),
             )
 
         txn = res['transaction']
@@ -514,7 +532,9 @@ def pay_fine(booking_id):
         booking=booking,
         fine=fine,
         upi_data=upi_data,
-        idempotency_key=idempotency_key
+        idempotency_key=idempotency_key,
+        razorpay_enabled=is_razorpay_enabled(),
+        razorpay_is_test_mode=is_razorpay_test_mode(),
     )
 
 
@@ -646,7 +666,12 @@ def space_scan(space_id):
     """
     space = db.session.get(ParkingSpace, space_id)
     if not space:
-        abort(404)
+        flash(
+            f'Parking Space #{space_id} was not found or has been removed. '
+            f'Please scan an active bay QR signboard or select a space below.',
+            'warning'
+        )
+        return redirect(url_for('driver.scanner'))
     user_id = session['user_id']
     auto_execute = request.args.get('auto', '').lower() in ['1', 'true', 'yes']
 
@@ -803,5 +828,9 @@ def scanner():
             return redirect(url_for('driver.space_scan', space_id=space_id))
         flash('Please provide a valid Space ID from the wall signboard.', 'warning')
 
-    return render_template('driver/scanner.html')
+    demo_spaces = ParkingSpace.query.filter_by(
+        is_active=True,
+        approval_status='APPROVED'
+    ).order_by(ParkingSpace.id.asc()).limit(3).all()
+    return render_template('driver/scanner.html', demo_spaces=demo_spaces)
 

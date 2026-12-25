@@ -55,6 +55,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function escapeHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
+    }
+
     // Modern Bootstrap Toast Notification Helper
     function showToast(message, type = 'warning') {
         let toastContainer = document.getElementById('cps-toast-container');
@@ -73,7 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
         toastEl.innerHTML = `
             <div class="d-flex">
                 <div class="toast-body small fw-semibold">
-                    <i class="bi bi-info-circle me-1"></i> ${message}
+                    <i class="bi bi-info-circle me-1"></i> ${escapeHtml(message)}
                 </div>
                 <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
             </div>
@@ -151,21 +157,26 @@ document.addEventListener('DOMContentLoaded', () => {
         const chipEl = document.getElementById('notifNewChip');
         const listEl = document.getElementById('notifListContainer');
 
-        function escapeHtml(str) {
-            return String(str || '').replace(/[&<>"']/g, c => ({
-                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-            })[c]);
-        }
-
         function getCsrfToken() {
             const meta = document.querySelector('meta[name="csrf-token"]');
             return meta ? meta.getAttribute('content') || '' : '';
         }
 
+        let pollTimer = null;
+
         function refreshNotifications() {
             const csrfVal = getCsrfToken();
             fetch(`/api/notifications?scope=${encodeURIComponent(roleScope)}&limit=8`)
-                .then(res => res.ok ? res.json() : null)
+                .then(res => {
+                    if (res.status === 401 || res.status === 403) {
+                        if (pollTimer) {
+                            clearInterval(pollTimer);
+                            pollTimer = null;
+                        }
+                        return null;
+                    }
+                    return res.ok ? res.json() : null;
+                })
                 .then(data => {
                     if (!data || !data.success) return;
                     const count = Number(data.unread_count || 0);
@@ -208,6 +219,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 .catch(() => {});
         }
 
-        setInterval(refreshNotifications, 30000);
+        pollTimer = setInterval(refreshNotifications, 30000);
     }
 });

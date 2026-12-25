@@ -51,8 +51,11 @@
                     <input type="hidden" name="duration_mode" id="durationModeInput" value="1_DAY">
                     <input type="hidden" name="sessions_json" id="sessionsJsonInput" value="">
                     <input type="hidden" name="idempotency_key" id="idempotencyKeyInput" value="{{ idempotency_key }}">
-                    <input type="hidden" name="payment_method" id="selectedPaymentMethod" value="UPI / Google Pay">
+                    <input type="hidden" name="payment_method" id="selectedPaymentMethod" value="{{ 'Razorpay (UPI / Card / NetBanking)' if razorpay_enabled else 'UPI / Google Pay' }}">
                     <input type="hidden" name="external_utr" id="selectedExternalUtr" value="">
+                    <input type="hidden" name="razorpay_order_id" id="razorpayOrderIdInput" value="">
+                    <input type="hidden" name="razorpay_payment_id" id="razorpayPaymentIdInput" value="">
+                    <input type="hidden" name="razorpay_signature" id="razorpaySignatureInput" value="">
 
                     <!-- SECTION 1: DURATION, SCHEDULE & VEHICLE -->
                     <h6 class="fw-bold text-dark text-uppercase small mb-3">
@@ -207,6 +210,13 @@
 
                     <div class="card border mb-4 shadow-sm overflow-hidden">
                         <ul class="nav nav-pills nav-fill bg-light p-2 border-bottom gap-1" id="paymentTabs" role="tablist">
+                            {% if razorpay_enabled %}
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link active rounded-pill fw-bold btn-sm py-2" id="tab-razorpay" data-bs-toggle="pill" data-bs-target="#content-razorpay" type="button" onclick="setPaymentMethod('Razorpay (UPI / Card / NetBanking)')">
+                                    <i class="bi bi-shield-lock-fill me-1 text-primary"></i> Razorpay (UPI / Card / Net Banking)
+                                </button>
+                            </li>
+                            {% else %}
                             <li class="nav-item" role="presentation">
                                 <button class="nav-link active rounded-pill fw-bold btn-sm py-2" id="tab-upi" data-bs-toggle="pill" data-bs-target="#content-upi" type="button" onclick="setPaymentMethod('UPI / Google Pay')">
                                     <i class="bi bi-qr-code me-1 text-success"></i> UPI &amp; QR Code
@@ -222,6 +232,7 @@
                                     <i class="bi bi-bank me-1 text-info"></i> Net Banking
                                 </button>
                             </li>
+                            {% endif %}
                             <li class="nav-item" role="presentation" id="cashTabItem">
                                 <button class="nav-link rounded-pill fw-bold btn-sm py-2" id="tab-cash" data-bs-toggle="pill" data-bs-target="#content-cash" type="button" onclick="setPaymentMethod('Pay on Arrival')">
                                     <i class="bi bi-cash-stack me-1 text-warning"></i> Pay at Gate
@@ -230,6 +241,32 @@
                         </ul>
 
                         <div class="tab-content p-4" id="paymentTabContent">
+                            {% if razorpay_enabled %}
+                            <div class="tab-pane fade show active" id="content-razorpay" role="tabpanel">
+                                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                                    <h6 class="fw-bold mb-0"><i class="bi bi-credit-card-2-back text-primary me-1"></i> Official Razorpay Checkout</h6>
+                                    <span class="badge {{ 'bg-warning text-dark' if razorpay_is_test_mode else 'bg-success' }}">
+                                        {{ 'TEST MODE' if razorpay_is_test_mode else 'LIVE' }}
+                                    </span>
+                                </div>
+                                <p class="text-muted small mb-3">
+                                    Pay securely with <strong>UPI (GPay, PhonePe, Paytm), Debit/Credit Cards, Wallets, or Net Banking</strong>.
+                                    Order creation and HMAC-SHA256 payment signature verification run strictly on the server.
+                                </p>
+                                <div class="d-flex flex-wrap gap-2 mb-3">
+                                    <span class="badge bg-light text-dark border px-3 py-2"><i class="bi bi-phone text-success me-1"></i>UPI</span>
+                                    <span class="badge bg-light text-dark border px-3 py-2"><i class="bi bi-credit-card text-primary me-1"></i>Visa / MasterCard / RuPay</span>
+                                    <span class="badge bg-light text-dark border px-3 py-2"><i class="bi bi-bank text-info me-1"></i>Net Banking</span>
+                                    <span class="badge bg-light text-dark border px-3 py-2"><i class="bi bi-shield-check text-success me-1"></i>Server Signature Verified</span>
+                                </div>
+                                {% if razorpay_is_test_mode %}
+                                <div class="p-3 bg-light border rounded-3 small text-muted">
+                                    <strong class="text-dark">Test Mode Instructions:</strong> No real money is deducted. Choose <strong>UPI</strong> inside the Razorpay popup and enter <code>success@razorpay</code> to complete payment (or <code>failure@razorpay</code> to test failure handling).
+                                </div>
+                                {% endif %}
+                                <div id="razorpayErrorBox" class="alert alert-danger py-2 px-3 small mt-3 mb-0 d-none"></div>
+                            </div>
+                            {% else %}
                             <!-- TAB 1: UPI & QR -->
                             <div class="tab-pane fade show active" id="content-upi" role="tabpanel">
                                 <div class="card border-success border-opacity-25 bg-success-subtle bg-opacity-10 p-3 rounded-3 mb-3">
@@ -367,6 +404,7 @@
                                     <option value="Punjab National Bank">Punjab National Bank</option>
                                 </select>
                             </div>
+                            {% endif %}
 
                             <!-- TAB 4: PAY AT GATE (Single-day only) -->
                             <div class="tab-pane fade" id="content-cash" role="tabpanel">
@@ -407,14 +445,18 @@
     </div>
 </div>
 
+{% if razorpay_enabled %}
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+{% endif %}
 <script>
     const MAX_DATES = 7;
     const spaceId = {{ space.id }};
     const hourlyRate = {{ space.price_per_hour }};
     const opStart = "{{ space.operating_start.strftime('%H:%M') }}";
     const opEnd = "{{ space.operating_end.strftime('%H:%M') }}";
+    const razorpayEnabled = {{ 'true' if razorpay_enabled else 'false' }};
 
-    let currentMethod = 'UPI / Google Pay';
+    let currentMethod = razorpayEnabled ? 'Razorpay (UPI / Card / NetBanking)' : 'UPI / Google Pay';
     let currentProvider = 'generic';
     let currentMode = '1_DAY';
     let currentCalculatedPrice = {{ space.price_per_hour }};
@@ -455,9 +497,9 @@
         if (count > 1) {
             cashTabItem.classList.add('d-none');
             if (currentMethod === 'Pay on Arrival') {
-                const upiTab = document.getElementById('tab-upi');
-                bootstrap.Tab.getOrCreateInstance(upiTab).show();
-                setPaymentMethod('UPI / Google Pay');
+                const defaultTab = document.getElementById(razorpayEnabled ? 'tab-razorpay' : 'tab-upi');
+                if (defaultTab) bootstrap.Tab.getOrCreateInstance(defaultTab).show();
+                setPaymentMethod(razorpayEnabled ? 'Razorpay (UPI / Card / NetBanking)' : 'UPI / Google Pay');
             }
         } else {
             cashTabItem.classList.remove('d-none');
@@ -505,13 +547,15 @@
     }
 
     function fetchUpiQr(amount, provider) {
+        if (!document.getElementById('upiQrImage')) return;
         fetch(`/driver/api/payment/upi-qr?space_id=${spaceId}&amount=${amount}&provider=${provider}`)
             .then(res => res.json())
             .then(data => {
                 if (data.qr_base64) document.getElementById('upiQrImage').src = data.qr_base64;
                 if (data.provider_links) {
                     providerLinks = data.provider_links;
-                    document.getElementById('openUpiAppBtn').href = providerLinks[provider] || data.upi_uri;
+                    const upiBtn = document.getElementById('openUpiAppBtn');
+                    if (upiBtn) upiBtn.href = providerLinks[provider] || data.upi_uri;
                 }
             })
             .catch(() => {});
@@ -743,9 +787,32 @@
         initiatePaymentFlow();
     }
 
+    function resetPaymentOverlay() {
+        document.getElementById('paymentOverlay').classList.add('d-none');
+        document.getElementById('overlaySpinner').classList.remove('d-none');
+        document.getElementById('overlaySuccessIcon').classList.add('d-none');
+        document.getElementById('overlayTxnTag').classList.add('d-none');
+        isSubmitting = false;
+        const payBtn = document.getElementById('paySubmitBtn');
+        payBtn.disabled = false;
+    }
+
+    function showRazorpayError(message) {
+        const box = document.getElementById('razorpayErrorBox');
+        if (box) {
+            box.textContent = message;
+            box.classList.remove('d-none');
+        } else {
+            alert(message);
+        }
+    }
+
     function initiatePaymentFlow() {
         if (isSubmitting) return;
         const form = document.getElementById('bookingForm');
+        const rzpErr = document.getElementById('razorpayErrorBox');
+        if (rzpErr) rzpErr.classList.add('d-none');
+
         if (!selectedSessions.length) {
             alert('Please select at least one parking date.');
             return;
@@ -776,6 +843,9 @@
         const overlay = document.getElementById('paymentOverlay');
         const title = document.getElementById('overlayTitle');
         const msg = document.getElementById('overlayMessage');
+        document.getElementById('overlaySpinner').classList.remove('d-none');
+        document.getElementById('overlaySuccessIcon').classList.add('d-none');
+        document.getElementById('overlayTxnTag').classList.add('d-none');
         overlay.classList.remove('d-none');
 
         if (currentMethod === 'Pay on Arrival') {
@@ -785,8 +855,14 @@
             return;
         }
 
-        // Initiate server-side idempotent payment intent, then submit booking for authoritative verification
-        title.textContent = `Verifying with ${currentMethod}...`;
+        if (razorpayEnabled && typeof Razorpay === 'undefined') {
+            resetPaymentOverlay();
+            showRazorpayError('Razorpay checkout script failed to load. Check your internet connection.');
+            return;
+        }
+
+        // Initiate server-side idempotent payment intent (and Razorpay Order if enabled)
+        title.textContent = razorpayEnabled ? "Creating Razorpay Order..." : `Verifying with ${currentMethod}...`;
         msg.textContent = `Securing ₹${currentCalculatedPrice.toFixed(2)} for ${selectedSessions.length} session(s)...`;
 
         fetch('/api/payment/initiate', {
@@ -808,14 +884,51 @@
         .then(res => res.json().then(body => ({ ok: res.ok, body })))
         .then(({ ok, body }) => {
             if (!ok || !body.success) {
-                overlay.classList.add('d-none');
-                isSubmitting = false;
-                payBtn.disabled = false;
-                alert(body.message || 'Unable to initiate payment. Please check availability.');
+                resetPaymentOverlay();
+                showRazorpayError(body.message || 'Unable to initiate payment. Please check availability.');
                 verifyMultiAvailability();
                 return;
             }
             document.getElementById('idempotencyKeyInput').value = body.idempotency_key;
+
+            if (body.razorpay && body.razorpay.enabled) {
+                overlay.classList.add('d-none');
+                const rzp = body.razorpay;
+                const options = {
+                    key: rzp.key_id,
+                    amount: rzp.amount,
+                    currency: rzp.currency,
+                    name: rzp.name,
+                    description: rzp.description,
+                    order_id: rzp.order_id,
+                    prefill: rzp.prefill || {},
+                    theme: { color: '#0d6efd' },
+                    handler: function(response) {
+                        document.getElementById('razorpayOrderIdInput').value = response.razorpay_order_id || '';
+                        document.getElementById('razorpayPaymentIdInput').value = response.razorpay_payment_id || '';
+                        document.getElementById('razorpaySignatureInput').value = response.razorpay_signature || '';
+                        overlay.classList.remove('d-none');
+                        document.getElementById('overlaySpinner').classList.remove('d-none');
+                        title.textContent = "Verifying Razorpay Signature...";
+                        msg.textContent = "Confirming payment on server and reserving your slot...";
+                        form.submit();
+                    },
+                    modal: {
+                        ondismiss: function() {
+                            resetPaymentOverlay();
+                            showRazorpayError('Payment cancelled. No amount was charged.');
+                        }
+                    }
+                };
+                const rzpInstance = new Razorpay(options);
+                rzpInstance.on('payment.failed', function(resp) {
+                    resetPaymentOverlay();
+                    showRazorpayError((resp.error && resp.error.description) || 'Razorpay payment failed. Please retry.');
+                });
+                rzpInstance.open();
+                return;
+            }
+
             document.getElementById('overlaySpinner').classList.add('d-none');
             document.getElementById('overlaySuccessIcon').classList.remove('d-none');
             const txnTag = document.getElementById('overlayTxnTag');
@@ -826,7 +939,12 @@
             form.submit();
         })
         .catch(() => {
-            form.submit();
+            if (razorpayEnabled) {
+                resetPaymentOverlay();
+                showRazorpayError('Network error while contacting server. Please retry.');
+            } else {
+                form.submit();
+            }
         });
     }
 
@@ -847,14 +965,20 @@
         customPicker.min = today;
         customPicker.value = today;
 
-        // Default times safely within operating window
-        const curH = now.getHours();
+        // Default times safely to an UPCOMING window (prevents immediate no-show auto-cancellation)
+        const nowMins = now.getHours() * 60 + now.getMinutes();
         const [opSH, opSM] = opStart.split(':').map(Number);
         const [opEH, opEM] = opEnd.split(':').map(Number);
-        if (curH >= opSH && (curH + 2) <= opEH) {
-            startTimeInput.value = `${String(curH).padStart(2, '0')}:00`;
-            endTimeInput.value = `${String(curH + 2).padStart(2, '0')}:00`;
+        const opStartMins = opSH * 60 + opSM;
+        const opEndMins = opEH * 60 + opEM;
+        const roundedStart = Math.max(opStartMins, Math.ceil((nowMins + 5) / 15) * 15);
+        if (roundedStart + 60 <= opEndMins) {
+            const endMins = Math.min(opEndMins, roundedStart + 120);
+            startTimeInput.value = `${String(Math.floor(roundedStart / 60)).padStart(2, '0')}:${String(roundedStart % 60).padStart(2, '0')}`;
+            endTimeInput.value = `${String(Math.floor(endMins / 60)).padStart(2, '0')}:${String(endMins % 60).padStart(2, '0')}`;
         } else {
+            // Today's operating window is nearly over — default to tomorrow cleanly
+            dateInput.value = addDaysToIso(today, 1);
             startTimeInput.value = opStart;
             endTimeInput.value = opEnd;
         }
@@ -893,9 +1017,12 @@
                     dateColWrapper.classList.remove('d-none');
                     const nDays = parseInt(currentMode.split('_')[0], 10) || 1;
                     startDateLabel.textContent = nDays === 1 ? 'Reservation Date' : 'Start Date (Auto-selects ' + nDays + ' consecutive days)';
-                    // For multi-day presets with daily rate, prefill operating window cleanly
+                    // For multi-day presets with daily rate, prefill operating window only if start date is after today
+                    // (avoid setting Day 1 start_time into the past, which triggers immediate no-show cancellation)
                     if (nDays > 1 && document.getElementById('pricePerDayVal').value) {
-                        startTimeInput.value = opStart;
+                        if (dateInput.value > today) {
+                            startTimeInput.value = opStart;
+                        }
                         endTimeInput.value = opEnd;
                     }
                     syncPresetSessions();

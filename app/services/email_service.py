@@ -5,7 +5,9 @@ and owner KYC verification alerts.
 """
 import html
 import os
+import requests
 import smtplib
+import ssl
 import threading
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -28,12 +30,17 @@ def _esc(val):
 
 def _dispatch_email_thread(to_email, subject, html_content, text_content=None):
     """Background thread worker to dispatch emails without blocking web requests."""
-    server_host = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
+    server_host = os.environ.get('MAIL_SERVER', 'smtp.gmail.com').strip()
     server_port = int(os.environ.get('MAIL_PORT', 587))
     use_tls = os.environ.get('MAIL_USE_TLS', 'true').lower() == 'true'
     username = os.environ.get('MAIL_USERNAME', '').strip()
-    password = os.environ.get('MAIL_PASSWORD', '').strip()
-    sender = os.environ.get('MAIL_DEFAULT_SENDER', 'Community Parking System <noreply@cps.com>')
+    # Strip spaces so 16-char Google App Passwords pasted as "xxxx xxxx xxxx xxxx" work cleanly
+    password = os.environ.get('MAIL_PASSWORD', '').strip().replace(' ', '')
+    sender = os.environ.get('MAIL_DEFAULT_SENDER', '').strip()
+    if username and (not sender or 'noreply@cps.com' in sender.lower()):
+        sender = f"Community Parking System <{username}>"
+    elif not sender:
+        sender = 'Community Parking System <noreply@cps.com>'
 
     # Suppress preview file spam during automated pytest runs
     if os.environ.get('CPS_DISABLE_EMAIL_FILES') == '1':
@@ -57,7 +64,32 @@ def _dispatch_email_thread(to_email, subject, html_content, text_content=None):
     except Exception as e:
         print(f"[!] Warning: Could not save email preview file: {e}")
 
-    # 2. If SMTP credentials exist, send live email over the internet
+    # 2. Optional HTTPS email bridge (e.g. Google Apps Script Web App) — works on port 443
+    # even when ISP/college Wi-Fi/antivirus blocks outbound SMTP ports 587 and 465.
+    webhook_url = os.environ.get('MAIL_WEBHOOK_URL', '').strip()
+    webhook_secret = os.environ.get('MAIL_WEBHOOK_SECRET', '').strip()
+    if webhook_url:
+        try:
+            payload = {
+                'to': to_email,
+                'subject': subject,
+                'html': html_content,
+                'text': text_content or '',
+                'sender_name': 'Community Parking System',
+            }
+            if webhook_secret:
+                payload['secret'] = webhook_secret
+            resp = requests.post(webhook_url, json=payload, timeout=15)
+            body_text = (resp.text or '').strip()
+            if resp.status_code == 200 and '"ok":true' in body_text.replace(' ', '').lower():
+                print(f"[EMAIL LIVE SENT via HTTPS] To: {to_email} | Subject: {subject}")
+                return True
+            print(f"[EMAIL ERROR] HTTPS webhook failed (HTTP {resp.status_code}): {body_text[:200]}")
+        except Exception as e:
+            print(f"[EMAIL ERROR] Failed sending to {to_email} via HTTPS webhook: {e}")
+        # Fall through to SMTP if configured
+
+    # 3. If SMTP credentials exist, send live email over the internet
     if username and password:
         try:
             msg = MIMEMultipart('alternative')
@@ -69,11 +101,16 @@ def _dispatch_email_thread(to_email, subject, html_content, text_content=None):
                 msg.attach(MIMEText(text_content, 'plain'))
             msg.attach(MIMEText(html_content, 'html'))
 
-            server = smtplib.SMTP(server_host, server_port, timeout=10)
-            if use_tls:
-                server.starttls()
+            if server_port == 465:
+                server = smtplib.SMTP_SSL(server_host, server_port, timeout=15, context=ssl.create_default_context())
+            else:
+                server = smtplib.SMTP(server_host, server_port, timeout=15)
+                server.ehlo()
+                if use_tls:
+                    server.starttls(context=ssl.create_default_context())
+                    server.ehlo()
             server.login(username, password)
-            server.sendmail(sender, [to_email], msg.as_string())
+            server.sendmail(username, [to_email], msg.as_string())
             server.quit()
             print(f"[EMAIL LIVE SENT] To: {to_email} | Subject: {subject}")
             return True

@@ -178,7 +178,7 @@
                         <label class="form-label fw-semibold small">Space Number (from wall signboard)</label>
                         <div class="input-group">
                             <span class="input-group-text bg-white"><i class="bi bi-p-square-fill text-primary"></i></span>
-                            <input type="number" id="spaceIdInput" name="space_id" class="form-control form-control-lg" placeholder="e.g. 1" min="1" required>
+                            <input type="number" id="spaceIdInput" name="space_id" class="form-control form-control-lg" placeholder="e.g. {{ demo_spaces[0].id if demo_spaces else 1 }}" min="1" required>
                         </div>
                         <small class="text-muted" style="font-size: 0.75rem;">Look for "Space #X" printed on the physical signboard.</small>
                     </div>
@@ -198,15 +198,16 @@
                         Testing on desktop or viva evaluation without a printed signboard? You can click a demo bay below:
                     </p>
                     <div class="d-flex gap-2 flex-wrap">
-                        <a href="{{ url_for('driver.space_scan', space_id=1, auto=1) }}" class="btn btn-sm btn-outline-primary rounded-pill">
-                            <i class="bi bi-qr-code me-1"></i> Test Space #1 (Auto Entry/Exit)
-                        </a>
-                        <a href="{{ url_for('driver.space_scan', space_id=2, auto=1) }}" class="btn btn-sm btn-outline-primary rounded-pill">
-                            <i class="bi bi-qr-code me-1"></i> Test Space #2 (Auto Entry/Exit)
-                        </a>
+                        {% if demo_spaces %}
+                            {% for ds in demo_spaces[:2] %}
+                                <a href="{{ url_for('driver.space_scan', space_id=ds.id, auto=1) }}" class="btn btn-sm btn-outline-primary rounded-pill">
+                                    <i class="bi bi-qr-code me-1"></i> Test Space #{{ ds.id }} ({{ ds.locality }})
+                                </a>
+                            {% endfor %}
+                        {% endif %}
                         {% if active_stay %}
                             <a href="{{ url_for('driver.space_scan', space_id=active_stay.parking_space_id, auto=1) }}" class="btn btn-sm btn-warning text-dark rounded-pill fw-bold shadow-sm">
-                                <i class="bi bi-box-arrow-right me-1"></i> Exit & Check-Out (Bay #{{ active_stay.parking_space_id }})
+                                <i class="bi bi-box-arrow-right me-1"></i> Exit &amp; Check-Out (Bay #{{ active_stay.parking_space_id }})
                             </a>
                         {% endif %}
                         <button type="button" class="btn btn-sm btn-outline-dark rounded-pill" data-bs-toggle="modal" data-bs-target="#sampleQrModal">
